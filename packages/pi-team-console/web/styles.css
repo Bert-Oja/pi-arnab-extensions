@@ -76,7 +76,7 @@ aside { grid-column:1; grid-row:2 / -1; background:var(--panel); border-right:1p
 .fchip { font-size:11px; padding:2px 9px; border-radius:999px; border:1px solid var(--line); color:var(--muted); background:var(--panel2); cursor:pointer; user-select:none; }
 .fchip.on { color:var(--flag); border-color:#6b3d17; background:var(--flag-bg); }
 .fchip.tchip.on { color:var(--accent); border-color:var(--accent); background:var(--accent-bg); }
-.agent { display:grid; grid-template-columns:14px 12px minmax(0,1fr) auto; gap:9px; padding:10px 12px; cursor:pointer; border-left:3px solid transparent; align-items:start; }
+.agent { display:grid; grid-template-columns:14px 12px minmax(0,1fr); gap:9px; padding:10px 12px; cursor:pointer; border-left:3px solid transparent; align-items:start; }
 .agent:hover { background:var(--panel2); }
 .agent.sel { background:var(--accent-bg); border-left-color:var(--accent); }
 /* Agents with something for you: an open review (orange) outranks a highlight (yellow). */
@@ -108,6 +108,8 @@ aside { grid-column:1; grid-row:2 / -1; background:var(--panel); border-right:1p
 .dot.waiting { background:transparent; border:2px solid var(--waiting); animation:ring 2.6s infinite; }
 @keyframes ring { 0%,100%{box-shadow:0 0 0 0 var(--ring);} 50%{box-shadow:0 0 0 5px rgba(251,191,36,0);} }
 @keyframes pulse { 0%{box-shadow:0 0 0 0 rgba(251,191,36,.55);} 70%{box-shadow:0 0 0 7px rgba(251,191,36,0);} 100%{box-shadow:0 0 0 0 rgba(251,191,36,0);} }
+/* Contain the chip float; the ellipsized blocks only give up width beside it. */
+.agent-copy { display:flow-root; }
 .alias { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .alias.unread { font-weight:800; }
 .alias .udot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--accent); margin-left:6px; vertical-align:middle; }
@@ -116,7 +118,7 @@ aside { grid-column:1; grid-row:2 / -1; background:var(--panel); border-right:1p
 .line2 { color:var(--muted); font-size:12px; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .line2.flag { color:var(--flag); font-weight:600; }
 .line2.input-wait { color:var(--waiting); }
-.chips { display:flex; flex-wrap:wrap; gap:3px; justify-content:flex-end; align-content:flex-start; max-width:84px; }
+.chips { float:right; display:flex; flex-wrap:wrap; gap:3px; justify-content:flex-end; align-content:flex-start; max-width:84px; margin-left:9px; }
 .chip { font-size:11px; padding:1px 7px; border-radius:999px; background:var(--panel2); color:var(--muted); border:1px solid var(--line); white-space:nowrap; }
 .chip.flag { color:var(--flag); background:var(--flag-bg); border-color:#6b3d17; font-weight:700; }
 .chip.star { color:var(--star); }
