@@ -1,5 +1,5 @@
 // Agent list: search, team/status filters, groups, rows.
-import { titleFor, waitingText, inputWaitText } from "./running.js";
+import { KINDS, titleFor, waitingText, inputWaitText } from "./running.js";
 import { store, send, selectAgent } from "./store.js";
 import { esc, dur, plainInline } from "./render.js";
 import { modelLabel } from "./model-label.js";
@@ -64,7 +64,7 @@ function row(a) {
 		a.flags > 0 ? `<span class="chip flag">⚑ ${a.flags}</span>` : "",
 		a.highlights > 0 ? `<span class="chip star">★ ${a.highlights}</span>` : "",
 		a.bookmarks > 0 ? `<span class="chip" title="Your bookmarks on this agent (Board, Mine tab)">🔖 ${a.bookmarks}</span>` : "",
-		a.jobs > 0 ? `<span class="chip" title="${esc(titleFor(a, "jobs"))}">🧵 ${a.jobs}</span>` : "",
+		a.jobs > 0 ? `<span class="chip" title="${esc(titleFor(a, "jobs"))}">${KINDS.jobs.icon} ${a.jobs}</span>` : "",
 		a.watches > 0 ? `<span class="chip" title="${esc(titleFor(a, "watches"))}">👀 ${a.watches}</span>` : "",
 		a.subagents > 0 ? `<span class="chip" title="${esc(titleFor(a, "subagents"))}">🤖 ${a.subagents}</span>` : "",
 		a.tasks > 0 ? `<span class="chip" title="${esc(titleFor(a, "tasks"))}">☑️ ${a.tasks}</span>` : "",

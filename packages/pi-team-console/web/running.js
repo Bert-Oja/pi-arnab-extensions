@@ -5,7 +5,7 @@ import { contextLines, hasContext } from "./context-format.js";
 import { modelLabel } from "./model-label.js";
 
 export const KINDS = {
-	jobs: { icon: "🧵", one: "job", many: "jobs", count: "jobs", items: "jobItems" },
+	jobs: { icon: "🖥️", one: "job", many: "jobs", count: "jobs", items: "jobItems" },
 	watches: { icon: "👀", one: "watcher", many: "watchers", count: "watches", items: "watchItems" },
 	subagents: { icon: "🤖", one: "subagent", many: "subagents", count: "subagents", items: "subagentItems" },
 	// The count is the open tasks (pending or in progress); the list also holds the latest completed ones.
@@ -61,8 +61,9 @@ export function itemText(item, now = Date.now()) {
 /** Tooltip text: the items, plus a note when more are running than the hub keeps. */
 export function titleFor(agent, kind, now = Date.now()) {
 	const items = itemsOf(agent, kind);
-	if (!items.length) return countText(agent, kind);
-	const lines = items.map((item) => itemText(item, now));
+	const lines = kind === "jobs" ? ["Background jobs"] : [];
+	if (!items.length) return [...lines, countText(agent, kind)].join("\n");
+	lines.push(...items.map((item) => itemText(item, now)));
 	const more = totalOf(agent, kind) - items.length;
 	if (more > 0) lines.push(`…and ${more} more`);
 	return lines.join("\n");
