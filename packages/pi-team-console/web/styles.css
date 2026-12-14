@@ -108,8 +108,10 @@ aside { grid-column:1; grid-row:2 / -1; background:var(--panel); border-right:1p
 .dot.waiting { background:transparent; border:2px solid var(--waiting); animation:ring 2.6s infinite; }
 @keyframes ring { 0%,100%{box-shadow:0 0 0 0 var(--ring);} 50%{box-shadow:0 0 0 5px rgba(251,191,36,0);} }
 @keyframes pulse { 0%{box-shadow:0 0 0 0 rgba(251,191,36,.55);} 70%{box-shadow:0 0 0 7px rgba(251,191,36,0);} 100%{box-shadow:0 0 0 0 rgba(251,191,36,0);} }
-/* Contain the chip float; the ellipsized blocks only give up width beside it. */
-.agent-copy { display:flow-root; }
+/* Overlay the columns horizontally; the taller of the text and chips sets the row height. */
+.agent-copy { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; --agent-chip-max:84px; --agent-chip-gap:9px; }
+.agent-lines, .chips { grid-area:1 / 1; }
+.chips + .agent-lines > * { margin-right:var(--chip-inset, calc(var(--agent-chip-max) + var(--agent-chip-gap))); }
 .alias { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .alias.unread { font-weight:800; }
 .alias .udot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--accent); margin-left:6px; vertical-align:middle; }
@@ -118,7 +120,7 @@ aside { grid-column:1; grid-row:2 / -1; background:var(--panel); border-right:1p
 .line2 { color:var(--muted); font-size:12px; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .line2.flag { color:var(--flag); font-weight:600; }
 .line2.input-wait { color:var(--waiting); }
-.chips { float:right; display:flex; flex-wrap:wrap; gap:3px; justify-content:flex-end; align-content:flex-start; max-width:84px; margin-left:9px; }
+.chips { justify-self:end; z-index:1; display:flex; flex-wrap:wrap; gap:3px; justify-content:flex-end; align-content:flex-start; max-width:var(--agent-chip-max); }
 .chip { font-size:11px; padding:1px 7px; border-radius:999px; background:var(--panel2); color:var(--muted); border:1px solid var(--line); white-space:nowrap; }
 .chip.flag { color:var(--flag); background:var(--flag-bg); border-color:#6b3d17; font-weight:700; }
 .chip.star { color:var(--star); }

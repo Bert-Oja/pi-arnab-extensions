@@ -8,6 +8,29 @@ const label = (a) => a.alias || a.name;
 const $ = (id) => document.getElementById(id);
 const OTHER_TOGGLE = "[data-other-toggle]";
 let otherOpen = false;
+let chipLayoutFrame = 0;
+
+function fitChips(agentlist) {
+	if (chipLayoutFrame) return;
+	chipLayoutFrame = requestAnimationFrame(() => {
+		chipLayoutFrame = 0;
+		const insets = [];
+		// Read all the geometry before setting margins. Chip layout never depends on those margins.
+		for (const chips of agentlist.querySelectorAll(".agent-copy > .chips")) {
+			const lines = chips.nextElementSibling;
+			const { right, width } = lines.getBoundingClientRect();
+			if (!width) continue;
+			const boxes = Array.from(chips.children, (chip) => chip.getBoundingClientRect());
+			for (const line of lines.children) {
+				const { top, bottom } = line.getBoundingClientRect();
+				const leftmost = boxes.reduce((left, box) => box.top < bottom && box.bottom > top ? Math.min(left, box.left) : left, right);
+				const occupied = Math.ceil(right - leftmost);
+				insets.push([line, occupied ? `calc(${occupied}px + var(--agent-chip-gap))` : "0px"]);
+			}
+		}
+		for (const [line, inset] of insets) line.style.setProperty("--chip-inset", inset);
+	});
+}
 
 function visible(a) {
 	const { team, needs, unread, q } = store.filters;
@@ -50,8 +73,8 @@ function row(a) {
 	return `<div class="${cls}" data-key="${esc(a.key)}">
 		<span class="ctl"><span class="pin" title="${a.pinned ? "Unpin" : "Pin to top"}">📌</span><span class="mute" title="${a.muted ? "Unmute" : "Mute unread dots"}">🔕</span></span><div class="dot ${esc(dot)}" title="${a.waitingForInput ? "Waiting for input" : esc(a.state)}"></div>
 		<div class="agent-copy">${chips ? `<div class="chips">${chips}</div>` : ""}
-		<div class="alias${unread ? " unread" : ""}" title="${displayName}">${displayName}${unread ? '<span class="udot"></span>' : ""}</div>
-		<div class="orig" title="${name}">${name}${model ? ` <span class="model" title="${esc(a.model)}">· ${esc(model)}</span>` : ""}</div><div class="line2 ${line.cls ?? ""}">${esc(line.text)}</div></div></div>`;
+		<div class="agent-lines"><div class="alias${unread ? " unread" : ""}" title="${displayName}">${displayName}${unread ? '<span class="udot"></span>' : ""}</div>
+		<div class="orig" title="${name}">${name}${model ? ` <span class="model" title="${esc(a.model)}">· ${esc(model)}</span>` : ""}</div><div class="line2 ${line.cls ?? ""}">${esc(line.text)}</div></div></div></div>`;
 }
 
 export function renderSidebar() {
@@ -83,6 +106,7 @@ export function renderSidebar() {
 	const agentlist = $("agentlist");
 	const otherFocused = document.activeElement?.matches(OTHER_TOGGLE);
 	agentlist.innerHTML = html || '<div class="empty">No agents match these filters.</div>';
+	fitChips(agentlist);
 	if (otherFocused) agentlist.querySelector(OTHER_TOGGLE)?.focus({ preventScroll: true });
 	$("count").textContent = `${list.length} of ${store.agents.length} agents`;
 
@@ -98,6 +122,11 @@ export function renderSidebar() {
 }
 
 export function initSidebar() {
+	const agentlist = $("agentlist");
+	const refit = () => fitChips(agentlist);
+	if (typeof ResizeObserver === "function") new ResizeObserver(refit).observe(agentlist);
+	else window.addEventListener("resize", refit);
+	document.fonts?.addEventListener("loadingdone", refit);
 	$("q").addEventListener("input", (e) => {
 		store.filters.q = e.target.value;
 		renderSidebar();
