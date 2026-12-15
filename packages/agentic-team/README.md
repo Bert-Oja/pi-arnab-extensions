@@ -1,52 +1,25 @@
 # pi-agentic-team
 
-A Pi extension for filesystem-backed team registration, optional team
-memberships, direct messages, and durable broadcasts.
+Give Pi agents standing roles and let them coordinate in real time. A teammate's
+message can steer a busy agent or wake an idle one. The registry tracks who is
+reachable, and [Durable Inbox](../durable-inbox/README.md) keeps messages and
+read receipts on disk through `/reload` and process restarts. Team Console and
+Discord are optional; neither is required for agents to talk to each other.
 
-**Status:** early MVP. Files are the durable protocol. An in-process inbox
-watcher delivers direct and broadcast messages through Pi's native messaging API.
-
-## Features
-
-- Persistent team agent UUIDs, independent of Pi session IDs
-- Optional multi-team membership; agents may remain unassigned
-- Per-process instance UUIDs for safe lifecycle updates
-- `/team-agent-register` command and agent-initiated registration tool
-- `/team-agent-responsibilities` command for the current session
-- Self-UUID and full self-registration tools
-- Agent discovery with live/stale status
-- Safe member deletion by archival, preserving message history
-- Direct inboxes with durable Markdown messages and automatic read receipts
-- Durable broadcasts to selected teams or all active agents, with recipient deduplication
-- Inline-by-default native delivery, with reference delivery for sensitive content
-- Direct delivery never writes to or submits the interactive editor buffer
-- Atomic file writes and cross-process registry locks
+See [Team policies and guidelines](../../docs/team-policies.md) for examples of
+leads, duties, and when to bring a decision to a person.
 
 ## Installation
 
-Install from GitHub:
+Agentic Team loads by default from the monorepo:
 
 ```bash
-pi install git:github.com/hirak99/pi-agentic-team
+pi install git:github.com/hirak99/pi-arnab-extensions@main
 ```
 
-To pin the `main` branch explicitly:
-
-```bash
-pi install git:github.com/hirak99/pi-agentic-team@main
-```
-
-Or install a local clone:
-
-```bash
-pi install /path/to/pi-agentic-team
-```
-
-Try the extension for one invocation without installing:
-
-```bash
-pi -e /path/to/pi-agentic-team
-```
+See [installation](../../docs/installation.md) for a local checkout or to load
+this extension alone. For one run from a checkout with its npm dependencies
+installed, use `pi -e /path/to/pi-arnab-extensions/packages/agentic-team/src/index.ts`.
 
 Review and trust the source before installation. Like every Pi extension, it runs
 with the same operating-system permissions as Pi.
@@ -123,7 +96,7 @@ Without a tmux pane, liveness relies on the registered process ID.
 ## The agent's name in the environment
 
 While a session is registered, the extension sets `PI_TEAM_AGENT` in the agent's
-own process to its exact registered name (for example `Dev Agent 2`). Commands
+own process to its exact registered name (for example `Build Lead`). Commands
 the agent runs (`bash`, background jobs, watches, subagents) inherit it, so
 scripts can tell which agent runs them. Quote it: the name contains spaces.
 
@@ -226,9 +199,9 @@ in the result, and ids that match no registered agent are returned as
 `unknown_agent_ids` while the rest are still sent.
 
 ```text
-team_broadcast(agents=["<ML Engineer 2 id>", "<ML Engineer 3 id>"], text="GPU queue is free after 14:00")
+team_broadcast(agents=["<evaluation agent id>", "<training agent id>"], text="GPU queue is free after 14:00")
 team_broadcast(teams=["dev", "ops"], text="Please review the deployment plan")
-team_broadcast(teams=["ml"], agents=["<DevOps id>"], text="Both of you, please look at this")
+team_broadcast(teams=["ml"], agents=["<release agent id>"], text="Please check the proposed test run")
 team_broadcast(all=true, text="Status check for every active agent")
 ```
 
@@ -236,8 +209,8 @@ To see who a team broadcast would reach, list the team first:
 `team_list_agents(teams=["ml"])` returns the members of any of the given teams
 (an empty list is rejected; a team with no members gives an empty result).
 
-Each recipient's message says who it was for: `Team broadcast from Dev Agent 2
-(<id>) to ml, DevOps Agent, message <id>:`, with the teams first and then the
+Each recipient's message says who it was for: `Team broadcast from Build Lead
+(<id>) to ml, Release Coordinator, message <id>:`, with the teams first and then the
 names of the agents listed (as they were when sent), or `to all agents`.
 
 Each recipient gets an independent durable message ID and normal read receipt;

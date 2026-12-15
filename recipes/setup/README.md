@@ -2,8 +2,9 @@
 
 ## Extensions
 
-Nothing here is required except Agentic Team for teams. "Integrated" means the Team Console
-shows it (it talks to the others only over `pi.events`, so every row also works without it).
+Nothing here is required except Agentic Team for teams. The extensions can be
+used without Team Console. For what the Console can display from other plugins,
+see [Companion plugin compatibility](../../docs/plugin-compatibility.md).
 
 | Extension | What it gives you | Team Console | Needed? |
 | --- | --- | --- | --- |
