@@ -53,6 +53,7 @@ export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 interface StoredSession {
 	user: string;
 	expiresAt: number;
+	googlePolicy?: string;
 }
 
 /** Sessions keyed by the SHA-256 of the cookie token, so a leaked state file cannot be replayed. */
@@ -61,6 +62,7 @@ export class SessionStore {
 	private readonly file: string | undefined;
 	private readonly now: () => number;
 	private writes = Promise.resolve();
+	private writeFailed = false;
 
 	constructor(file: string | undefined, now: () => number = Date.now) {
 		this.file = file;
@@ -76,7 +78,8 @@ export class SessionStore {
 		try {
 			const raw = JSON.parse(await readFile(this.file, "utf8")) as Record<string, StoredSession>;
 			for (const [key, value] of Object.entries(raw)) {
-				if (typeof value?.user === "string" && typeof value.expiresAt === "number" && value.expiresAt > this.now()) {
+				if (typeof value?.user === "string" && typeof value.expiresAt === "number" && value.expiresAt > this.now() &&
+					(value.googlePolicy === undefined || typeof value.googlePolicy === "string")) {
 					this.sessions.set(key, value);
 				}
 			}
@@ -94,34 +97,62 @@ export class SessionStore {
 			await writeFile(temp, JSON.stringify(Object.fromEntries(this.sessions)), { mode: 0o600 });
 			await chmod(temp, 0o600);
 			await rename(temp, file);
+			this.writeFailed = false;
 		});
-		this.writes = write.catch(() => undefined);
+		this.writes = write.catch(() => { this.writeFailed = true; });
 		return write;
 	}
 
-	async create(user: string): Promise<{ token: string; expiresAt: number }> {
+	async create(user: string, googlePolicy?: string): Promise<{ token: string; expiresAt: number }> {
 		const token = randomBytes(32).toString("base64url");
 		const expiresAt = this.now() + SESSION_TTL_MS;
-		this.sessions.set(SessionStore.hashToken(token), { user, expiresAt });
-		await this.persist();
+		const key = SessionStore.hashToken(token);
+		this.sessions.set(key, { user, expiresAt, ...(googlePolicy ? { googlePolicy } : {}) });
+		try {
+			await this.persist();
+		} catch (error) {
+			this.sessions.delete(key);
+			throw error;
+		}
 		return { token, expiresAt };
 	}
 
-	get(token: string | undefined): string | undefined {
+	get(token: string | undefined, googlePolicy?: (id: string) => string | undefined): string | undefined {
 		if (!token) return undefined;
 		const key = SessionStore.hashToken(token);
 		const session = this.sessions.get(key);
 		if (!session) return undefined;
-		if (session.expiresAt <= this.now()) {
+		if (session.expiresAt <= this.now() || (session.googlePolicy !== undefined && session.googlePolicy !== googlePolicy?.(session.user))) {
 			this.sessions.delete(key);
 			return undefined;
 		}
 		return session.user;
 	}
 
+	googlePolicy(token: string | undefined): string | undefined {
+		return token ? this.sessions.get(SessionStore.hashToken(token))?.googlePolicy : undefined;
+	}
+
+	async retryWrites(): Promise<void> {
+		await this.writes;
+		if (this.writeFailed) await this.persist();
+	}
+
 	async destroy(token: string | undefined): Promise<void> {
 		if (!token) return;
 		if (this.sessions.delete(SessionStore.hashToken(token))) await this.persist();
+	}
+
+	/** Persist revocation before serving requests after an offline config edit. */
+	pruneGoogle(policy: (user: string) => string | undefined): Promise<void> {
+		let changed = false;
+		for (const [key, session] of this.sessions) {
+			if (session.googlePolicy !== undefined && session.googlePolicy !== policy(session.user)) {
+				this.sessions.delete(key);
+				changed = true;
+			}
+		}
+		return changed ? this.persist() : Promise.resolve();
 	}
 
 	/** Removes every session of a user (e.g. after their password changed). */

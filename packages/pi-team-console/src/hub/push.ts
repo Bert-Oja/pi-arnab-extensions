@@ -27,6 +27,8 @@ export interface PushSubscriptionRecord {
 	createdAt: string;
 	/** The console mount where the service worker registered. Old entries are for root. */
 	scope?: string;
+	/** Present only if the browser subscribed using a Google-issued Console session. */
+	googlePolicy?: string;
 }
 
 export interface Vapid {
@@ -98,17 +100,22 @@ export class PushService {
 	private readonly sender: PushSender;
 	private readonly hostSuffixes: readonly string[];
 	private readonly scope: string;
+	private readonly allows: (user: string, policy: string | undefined) => boolean;
 	private writing: Promise<void> = Promise.resolve();
+	private writeFailed = false;
 
-	private constructor(file: string, state: PersistedPush, sender: PushSender, hostSuffixes: readonly string[], scope: string) {
+	private constructor(file: string, state: PersistedPush, sender: PushSender, hostSuffixes: readonly string[], scope: string,
+		allows: (user: string, policy: string | undefined) => boolean) {
 		this.file = file;
 		this.state = state;
 		this.sender = sender;
 		this.hostSuffixes = hostSuffixes;
 		this.scope = scope;
+		this.allows = allows;
 	}
 
-	static async open(file: string, options: { sender?: PushSender; hostSuffixes?: readonly string[]; scope?: string } = {}): Promise<PushService> {
+	static async open(file: string, options: { sender?: PushSender; hostSuffixes?: readonly string[]; scope?: string;
+		allows?: (user: string, policy: string | undefined) => boolean } = {}): Promise<PushService> {
 		let state: PersistedPush | undefined;
 		try {
 			const raw = JSON.parse(await readFile(file, "utf8")) as Partial<PersistedPush>;
@@ -124,7 +131,7 @@ export class PushService {
 		}
 		const fresh = !state;
 		state ??= { vapid: webpush.generateVAPIDKeys(), subscriptions: {} };
-		const service = new PushService(file, state, options.sender ?? defaultSender, options.hostSuffixes ?? PUSH_HOST_SUFFIXES, options.scope ?? "/");
+		const service = new PushService(file, state, options.sender ?? defaultSender, options.hostSuffixes ?? PUSH_HOST_SUFFIXES, options.scope ?? "/", options.allows ?? (() => true));
 		if (fresh) await service.save();
 		return service;
 	}
@@ -156,7 +163,7 @@ export class PushService {
 	}
 
 	private subscriptionsAtMount(user: string): PushSubscriptionRecord[] {
-		return (this.state.subscriptions[user] ?? []).filter((entry) => (entry.scope ?? "/") === this.scope);
+		return (this.state.subscriptions[user] ?? []).filter((entry) => (entry.scope ?? "/") === this.scope && this.allows(user, entry.googlePolicy));
 	}
 
 	count(user: string): number {
@@ -164,11 +171,11 @@ export class PushService {
 	}
 
 	/** Adds (or moves) a subscription to a user. The newest five per user are kept. */
-	async add(user: string, raw: unknown): Promise<void> {
+	async add(user: string, raw: unknown, googlePolicy?: string): Promise<void> {
 		const sub = parseSubscription(raw, this.hostSuffixes);
 		this.dropEndpoint(sub.endpoint);
 		const list = this.state.subscriptions[user] ?? [];
-		list.push({ ...sub, createdAt: new Date().toISOString(), ...(this.scope === "/" ? {} : { scope: this.scope }) });
+		list.push({ ...sub, createdAt: new Date().toISOString(), ...(this.scope === "/" ? {} : { scope: this.scope }), ...(googlePolicy ? { googlePolicy } : {}) });
 		this.state.subscriptions[user] = list.slice(-MAX_SUBSCRIPTIONS_PER_USER);
 		await this.save();
 	}
@@ -193,6 +200,19 @@ export class PushService {
 		await this.save();
 	}
 
+	/** Purge revoked registrations while retaining the user's independent notification preferences. */
+	async pruneAccess(): Promise<void> {
+		let changed = false;
+		for (const [user, list] of Object.entries(this.state.subscriptions)) {
+			const next = list.filter((entry) => this.allows(user, entry.googlePolicy));
+			if (next.length === list.length) continue;
+			changed = true;
+			if (next.length) this.state.subscriptions[user] = next;
+			else delete this.state.subscriptions[user];
+		}
+		if (changed || this.writeFailed) await this.save();
+	}
+
 	/**
 	 * Sends the payload to every subscription of the user. A subscription the push service reports gone
 	 * (404 or 410) is deleted; any other failure is logged by status only and leaves it in place.
@@ -202,6 +222,7 @@ export class PushService {
 		let sent = 0;
 		let removed = 0;
 		for (const entry of this.subscriptionsAtMount(user)) {
+			if (!this.allows(user, entry.googlePolicy) || !this.state.subscriptions[user]?.includes(entry)) continue;
 			try {
 				const accepted = await this.sender({ endpoint: entry.endpoint, keys: entry.keys }, payload, vapid);
 				sent += 1;
@@ -228,13 +249,15 @@ export class PushService {
 	}
 
 	private save(): Promise<void> {
-		this.writing = this.writing.then(async () => {
+		const write = this.writing.then(async () => {
 			await mkdir(dirname(this.file), { recursive: true, mode: 0o700 });
 			const temp = `${this.file}.${process.pid}.tmp`;
 			await writeFile(temp, `${JSON.stringify(this.state, null, 2)}\n`, { mode: 0o600 });
 			await chmod(temp, 0o600);
 			await rename(temp, this.file);
+			this.writeFailed = false;
 		});
-		return this.writing;
+		this.writing = write.catch(() => { this.writeFailed = true; });
+		return write;
 	}
 }

@@ -58,7 +58,11 @@ header.top .logo { min-width:0; overflow:hidden; text-overflow:ellipsis; white-s
 /* login */
 .login { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:var(--bg); z-index:50; padding:16px; }
 .logincard { width:100%; max-width:340px; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:26px 24px; display:grid; gap:12px; }
+.logincard form { display:grid; gap:12px; }
 .logincard input { padding:10px 12px; border-radius:10px; border:1px solid var(--line); background:var(--panel2); color:var(--text); font:inherit; }
+.logincard button.send { width:100%; }
+.google-signin { padding:10px 18px; border:1px solid var(--line); border-radius:10px; background:var(--panel2); color:var(--text); font-weight:600; }
+.google-signin:hover { border-color:var(--accent); }
 .loginerr { color:var(--err); font-size:13px; min-height:1.2em; text-align:center; }
 
 /* sidebar */

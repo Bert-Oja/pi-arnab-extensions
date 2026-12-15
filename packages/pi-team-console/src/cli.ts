@@ -123,7 +123,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
 				const existing = config.users[id];
 				const name = String(parsed.flags.get("name") ?? existing?.displayName ?? id);
 				const password = await readPassword(parsed, io, id);
-				config.users[id] = { displayName: name, passwordHash: await hashPassword(password) };
+				config.users[id] = { ...existing, displayName: name, passwordHash: await hashPassword(password) };
 				await saveConfig(paths.config, config);
 				io.out(`${existing ? "Updated" : "Added"} user "${id}". A running hub picks this up on SIGHUP (systemctl --user reload pi-team-console) or after a restart.\n`);
 				return 0;
@@ -140,6 +140,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
 				await hub.start();
 				const mount = config.server.basePath === "/" ? "/" : `${config.server.basePath}/`;
 				io.out(`pi-team-console listening on http://${config.server.host}:${hub.port}${mount} (agents connect via ${hub.socketPath})\n`);
+				const reportGoogle = () => {
+					if (hub.googleRedirectUri) io.out(`Google OAuth authorized redirect URI: ${hub.googleRedirectUri}\n`);
+				};
+				reportGoogle();
 				const reload = async (): Promise<void> => {
 					try {
 						const result = await hub.reloadConfig(await loadConfig(paths.config));
@@ -147,20 +151,26 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
 							result.added.length ? `added ${result.added.join(", ")}` : "",
 							result.removed.length ? `removed ${result.removed.join(", ")} (signed out)` : "",
 							result.passwordChanged.length ? `new password for ${result.passwordChanged.join(", ")} (signed out)` : "",
+							result.googleChanged.length ? "Google sign-in access changed (affected users signed out)" : "",
 						].filter(Boolean);
 						io.out(`Config reloaded${parts.length ? `: ${parts.join("; ")}` : ""}.\n`);
+						reportGoogle();
 						if (result.restartRequired) io.err("server.host, server.port, server.basePath or server.secure changed; restart the hub to apply them.\n");
 					} catch (error) {
-						io.err(`Config reload failed, keeping the previous config: ${error instanceof Error ? error.message : String(error)}\n`);
+						io.err(`Config reload failed: ${error instanceof Error ? error.message : String(error)}\n`);
 					}
 				};
-				process.on("SIGHUP", () => void reload());
+				let reloadQueue = Promise.resolve();
+				const onReload = () => { reloadQueue = reloadQueue.then(reload); };
+				process.on("SIGHUP", onReload);
 				await new Promise<void>((resolveStop) => {
 					const stop = (): void => resolveStop();
 					process.once("SIGINT", stop);
 					process.once("SIGTERM", stop);
 				});
+				process.off("SIGHUP", onReload);
 				io.out("Shutting down…\n");
+				await reloadQueue;
 				await hub.stop();
 				return 0;
 			}

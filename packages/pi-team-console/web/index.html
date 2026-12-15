@@ -16,13 +16,16 @@
 <body>
 
 <div id="login" class="login" hidden>
-  <form id="loginform" class="logincard" autocomplete="on">
+  <div class="logincard">
     <div class="logo big">{{logo}}</div>
-    <input id="lu" name="username" placeholder="Username" autocomplete="username" required>
-    <input id="lp" name="password" type="password" placeholder="Password" autocomplete="current-password" required>
-    <button class="send" type="submit">Sign in</button>
-    <div id="loginerr" class="loginerr"></div>
-  </form>
+    <form id="loginform" autocomplete="on">
+      <input id="lu" name="username" placeholder="Username" autocomplete="username" required>
+      <input id="lp" name="password" type="password" placeholder="Password" autocomplete="current-password" required>
+      <button class="send" type="submit">Sign in</button>
+    </form>
+    <button id="google-signin" class="google-signin" type="button" hidden>Sign in with Google</button>
+    <div id="loginerr" class="loginerr" role="alert"></div>
+  </div>
 </div>
 
 <div class="app" id="app" hidden>

@@ -12,7 +12,7 @@ import { WebSocket, WebSocketServer } from "ws";
 
 import { atLeast, DEFAULT_EPHEMERAL, hasAgentAccessRules, levelFor, type AgentRef, type Level } from "../access.ts";
 import { LoginThrottle, SessionStore, SESSION_TTL_MS, verifyAgainstDummy, verifyPassword } from "../auth.ts";
-import { DEFAULT_SESSION_CONTROLS, sessionProfiles, type ConsoleConfig, type ConsolePaths } from "../config.ts";
+import { ConfigError, DEFAULT_SESSION_CONTROLS, sessionProfiles, type ConsoleConfig, type ConsolePaths } from "../config.ts";
 import { MAX_IMAGE_BYTES, sniffImage } from "../image.ts";
 import { isThinkingLevel, MAX_MODEL_FAVORITES, MAX_MODEL_OPTIONS, parseModelPreset, type ModelOption } from "../model-picker.ts";
 import { allowsModelSwitch, webModelArgs } from "../model-switch.ts";
@@ -42,6 +42,7 @@ import { StatsRunner } from "./stats.ts";
 import type { RunSource } from "./stats.ts";
 import { renderIndex, renderManifest } from "./branding.ts";
 import { browserTarget } from "./mount.ts";
+import { GOOGLE_FLOW_SECONDS, GoogleBindings, GoogleOAuth, googleSessionPolicy } from "./google-oauth.ts";
 import { scrubSecrets } from "./scrub.ts";
 import { PushInputError, PushService } from "./push.ts";
 import type { PushCategory } from "./push.ts";
@@ -94,6 +95,7 @@ export interface ConfigReload {
 	added: string[];
 	removed: string[];
 	passwordChanged: string[];
+	googleChanged: string[];
 	/** True when host, port, basePath or `secure` changed; those apply only after a restart. */
 	restartRequired: boolean;
 }
@@ -101,6 +103,8 @@ export interface ConfigReload {
 export interface HubOptions {
 	config: ConsoleConfig;
 	paths: ConsolePaths;
+	/** Local OIDC fixture only. The operator config cannot change the Google issuer. */
+	googleIssuer?: URL;
 	registry?: RegistrySource;
 	registryPollMs?: number;
 	/** Login throttle; tests inject one with a fake clock. */
@@ -178,10 +182,12 @@ function defaultVendor(): { files: Record<string, string>; fontsDir: string } {
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {
-	const cookies: Record<string, string> = {};
+	const cookies: Record<string, string> = Object.create(null);
 	for (const part of (header ?? "").split(";")) {
 		const index = part.indexOf("=");
-		if (index > 0) cookies[part.slice(0, index).trim()] = part.slice(index + 1).trim();
+		if (index <= 0) continue;
+		const key = part.slice(0, index).trim();
+		cookies[key] = Object.hasOwn(cookies, key) ? "" : part.slice(index + 1).trim();
 	}
 	return cookies;
 }
@@ -289,6 +295,9 @@ export class Hub {
 	private stopped = false;
 	private stats: StatsRunner;
 	private push: PushService | undefined;
+	private google: GoogleOAuth | undefined;
+	private readonly googleBindings: GoogleBindings;
+	private reloads: Promise<void> | undefined;
 
 	constructor(options: HubOptions) {
 		this.options = options;
@@ -302,6 +311,7 @@ export class Hub {
 		this.throttle = options.throttle ?? new LoginThrottle();
 		this.store = new HubStore(options.paths, options.config.history.maxMessagesPerAgent);
 		this.sessions = new SessionStore(options.paths.sessionsFile);
+		this.googleBindings = new GoogleBindings(options.paths.oauthBindingsFile);
 		this.webRoot = resolve(options.webRoot ?? join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web"));
 		if (options.vendor) {
 			this.vendor = options.vendor;
@@ -334,9 +344,19 @@ export class Hub {
 		return this.options.paths.socket;
 	}
 
+	get googleRedirectUri(): string | undefined {
+		return this.google?.redirectUri;
+	}
+
 	// ── lifecycle ──────────────────────────────────────────────────────────────
 
 	async start(): Promise<void> {
+		try {
+			this.google = await GoogleOAuth.open(this.options.config, this.options.googleIssuer);
+		} catch (error) {
+			if (!(error instanceof ConfigError) || !Object.values(this.options.config.users).some((user) => user.passwordHash)) throw error;
+			console.error("[pi-team-console] Google sign-in disabled: check the client secret file and reload. Password sign-in remains available.");
+		}
 		await mkdir(this.options.paths.state, { recursive: true, mode: 0o700 });
 		await chmod(this.options.paths.state, 0o700);
 		await this.claimSocket();
@@ -355,11 +375,15 @@ export class Hub {
 		for (const key of Object.keys(this.store.knownAgents())) this.store.setDisconnected(key, now);
 		this.push = await PushService.open(this.options.paths.pushFile, {
 			scope: this.mountRoot,
+			allows: (id, policy) => Object.hasOwn(this.options.config.users, id) &&
+				(policy === undefined || policy === googleSessionPolicy(this.options.config, id)),
 			...(this.options.pushSend ? { sender: this.options.pushSend } : {}),
 			...(this.options.pushHosts ? { hostSuffixes: this.options.pushHosts } : {}),
 		});
+		await this.push.pruneAccess();
 		this.store.pruneCleared(Object.keys(this.options.config.users));
 		await this.sessions.load();
+		await this.sessions.pruneGoogle((id) => googleSessionPolicy(this.options.config, id));
 		await this.refreshRegistry();
 		await this.pruneStaleAgents();
 
@@ -414,21 +438,42 @@ export class Hub {
 	 * address, mount path, and `secure` need a restart, so they are only reported. Changed
 	 * `serverStats` sources take effect at once; readings start again from scratch.
 	 */
-	async reloadConfig(next: ConsoleConfig): Promise<ConfigReload> {
+	reloadConfig(next: ConsoleConfig): Promise<ConfigReload> {
+		const run = () => this.applyConfig(next);
+		const reload = this.reloads ? this.reloads.then(run) : run();
+		const queued = reload.then(() => undefined, () => undefined);
+		this.reloads = queued;
+		void queued.then(() => { if (this.reloads === queued) this.reloads = undefined; });
+		return reload;
+	}
+
+	private async applyConfig(next: ConsoleConfig): Promise<ConfigReload> {
 		const previous = this.options.config;
-		const added = Object.keys(next.users).filter((id) => !previous.users[id]);
-		const removed = Object.keys(previous.users).filter((id) => !next.users[id]);
-		const passwordChanged = Object.keys(next.users).filter((id) => previous.users[id] && previous.users[id]?.passwordHash !== next.users[id]?.passwordHash);
 		const restartRequired =
 			previous.server.host !== next.server.host || previous.server.port !== next.server.port ||
 			previous.server.basePath !== next.server.basePath || previous.server.secure !== next.server.secure;
-		this.options.config = {
-			...next,
-			// Keep the running listener settings so behaviour matches what is actually bound.
-			// The name is not part of the listener, so it always applies.
-			server: restartRequired ? { ...previous.server, name: next.server.name } : next.server,
-		};
-		const signedOut = new Set([...removed, ...passwordChanged]);
+		const effective = { ...next, server: restartRequired ? { ...previous.server, name: next.server.name } : next.server };
+		// Do not partially apply a provider/origin for a mount or transport that is not running.
+		if (restartRequired && next.oauth && (JSON.stringify(next.oauth) !== JSON.stringify(previous.oauth) || next.server.publicUrl !== previous.server.publicUrl)) {
+			throw new ConfigError("Restart the hub to apply changes to both OAuth and the listener");
+		}
+		const provider = effective.oauth ? await GoogleOAuth.open(effective, this.options.googleIssuer) : undefined;
+		const apply = () => this.publishConfig(previous, effective, provider, restartRequired);
+		return previous.oauth || next.oauth ? this.googleBindings.serialize(apply) : apply();
+	}
+
+	private async publishConfig(previous: ConsoleConfig, next: ConsoleConfig, provider: GoogleOAuth | undefined, restartRequired: boolean): Promise<ConfigReload> {
+		if (this.stopped) throw new Error("Console is stopping");
+		const added = Object.keys(next.users).filter((id) => !Object.hasOwn(previous.users, id));
+		const removed = Object.keys(previous.users).filter((id) => !Object.hasOwn(next.users, id));
+		const passwordChanged = Object.keys(next.users).filter((id) => Object.hasOwn(previous.users, id) && previous.users[id]?.passwordHash !== next.users[id]?.passwordHash);
+		const googleChanged = Object.keys(next.users).filter((id) => {
+			const old = googleSessionPolicy(previous, id);
+			return old !== undefined && old !== googleSessionPolicy(next, id);
+		});
+		this.options.config = next;
+		if (!this.google?.matches(provider)) this.google = provider;
+		const signedOut = new Set([...removed, ...passwordChanged, ...googleChanged]);
 		const revokeSessions = this.sessions.destroyUsers(signedOut);
 		for (const browser of this.browsers) {
 			const { id } = browser.user;
@@ -450,10 +495,16 @@ export class Hub {
 		// Someone whose access to the open agent was withdrawn stops receiving it at once; the agent list follows.
 		this.closeViewsWithoutAccess();
 		this.scheduleAgents();
-		await Promise.all([revokeSessions, (async () => {
-			for (const id of removed) await this.push?.removeUser(id);
-		})()]);
-		return { added, removed, passwordChanged, restartRequired };
+		try {
+			await Promise.all([revokeSessions.catch(() => this.sessions.retryWrites()), (async () => {
+				for (const id of removed) await this.push?.removeUser(id);
+				await this.push?.pruneAccess();
+			})()]);
+			await this.sessions.retryWrites();
+		} catch {
+			throw new Error("Config is active and affected sessions were revoked in memory, but revocation could not be saved. Fix the state directory and reload before restoring old grants.");
+		}
+		return { added, removed, passwordChanged, googleChanged, restartRequired };
 	}
 
 	/** Drops cleared marks past their retention and refreshes any board that was showing them. */
@@ -555,6 +606,7 @@ export class Hub {
 		await this.ephemeralPrune;
 		await Promise.all([...this.closingBridges.values(), ...this.bridgeTails.values(), ...this.browserWork]);
 		await this.store.flush();
+		await this.sessions.retryWrites().catch(() => console.error("[pi-team-console] Could not save session revocations before shutdown"));
 		// Keep the listening socket reserved until durable writes have finished.
 		await new Promise<void>((done) => (this.agentServer ? this.agentServer.close(() => done()) : done()));
 	}
@@ -646,7 +698,7 @@ export class Hub {
 
 	// ── HTTP ───────────────────────────────────────────────────────────────────
 
-	private json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+	private json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string | string[]> = {}): void {
 		res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...SECURITY_HEADERS, ...headers });
 		res.end(JSON.stringify(body));
 	}
@@ -681,9 +733,13 @@ export class Hub {
 
 	private authenticate(req: IncomingMessage): UserInfo | undefined {
 		const token = parseCookies(req.headers.cookie)[this.cookieName];
-		const id = this.sessions.get(token);
-		const user = id ? this.options.config.users[id] : undefined;
+		const id = this.sessionUser(token);
+		const user = id && Object.hasOwn(this.options.config.users, id) ? this.options.config.users[id] : undefined;
 		return id && user ? { id, displayName: user.displayName } : undefined;
+	}
+
+	private sessionUser(token: string | undefined): string | undefined {
+		return this.sessions.get(token, (id) => googleSessionPolicy(this.options.config, id));
 	}
 
 	private sessionCookie(token: string, maxAgeSeconds: number): string {
@@ -702,6 +758,9 @@ export class Hub {
 		}
 		const { path } = target;
 
+		if (path === "/api/auth/options" && req.method === "GET") return this.json(res, 200, { google: !!this.google });
+		if (path === "/auth/start/google" && req.method === "POST") return this.startGoogle(req, res);
+		if (path === "/auth/callback/google" && req.method === "GET") return this.finishGoogle(req, res);
 		if (path === "/api/login" && req.method === "POST") return this.login(req, res);
 		if (path === "/api/logout" && req.method === "POST") {
 			if (!this.originOk(req, false)) return this.json(res, 403, { error: "Bad origin" });
@@ -737,6 +796,66 @@ export class Hub {
 		return this.serveStatic(path, req, res);
 	}
 
+	private get googleCookieName(): string {
+		return `${this.options.config.server.secure ? "__Host-" : ""}${this.cookieName}_google`;
+	}
+
+	private googleCookie(ticket: string, maxAge: number): string {
+		// __Host- requires Path=/ and prevents a sibling domain planting a flow cookie.
+		const secure = this.options.config.server.secure;
+		return `${this.googleCookieName}=${ticket}; HttpOnly; SameSite=Lax; Path=${secure ? "/" : `${this.mountRoot}auth/`}; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+	}
+
+	private async startGoogle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+		const google = this.google;
+		if (!google) return this.json(res, 404, { error: "Not found" });
+		if (req.headers.origin !== this.options.config.server.publicUrl) return this.json(res, 403, { error: "Bad origin" });
+		try {
+			const ticket = parseCookies(req.headers.cookie)[this.googleCookieName];
+			const attempt = await google.start(ticket);
+			if (attempt && google === this.google && !this.stopped) {
+				return this.json(res, 200, { url: attempt.url }, { "Set-Cookie": this.googleCookie(attempt.ticket, GOOGLE_FLOW_SECONDS) });
+			}
+		} catch {
+			// Never emit provider errors: they may contain authorization codes or credentials.
+		}
+		return this.json(res, 503, { error: "Google sign-in is not available right now" });
+	}
+
+	private async finishGoogle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+		const google = this.google;
+		if (!google) return this.json(res, 404, { error: "Not found" });
+		const q = req.url?.indexOf("?") ?? -1;
+		const exchange = google.take(parseCookies(req.headers.cookie)[this.googleCookieName], q < 0 ? "" : req.url!.slice(q));
+		const cookies = exchange ? [this.googleCookie("", 0)] : [];
+		let success = false;
+		let token: string | undefined;
+		try {
+			const identity = await exchange?.();
+			if (identity && google === this.google && !this.stopped) {
+				const config = this.options.config;
+				const id = Object.keys(config.users).find((id) => config.users[id]?.emails?.includes(identity.email));
+				const policy = id && googleSessionPolicy(config, id);
+				if (id && policy) {
+					const stillAllowed = () => google === this.google && config === this.options.config && !this.stopped;
+					if (await this.googleBindings.bind(identity, stillAllowed) && stillAllowed()) {
+						({ token } = await this.sessions.create(id, policy));
+						if (stillAllowed() && this.sessionUser(token) === id) {
+							cookies.push(this.sessionCookie(token, Math.floor(SESSION_TTL_MS / 1000)));
+							success = true;
+						}
+					}
+				}
+			}
+		} catch {
+			// Do not return or log credential/provider details. Password login is independent.
+		}
+		if (token && !success) await this.sessions.destroy(token).catch(() => undefined);
+		res.writeHead(303, { ...SECURITY_HEADERS, "Cache-Control": "no-store", ...(cookies.length ? { "Set-Cookie": cookies } : {}),
+			Location: `${this.mountRoot}${success ? "" : "?auth=google-failed"}` });
+		res.end();
+	}
+
 	/** Web Push: the public key and the signed-in user's own subscriptions. */
 	private async pushApi(path: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
 		const user = this.authenticate(req);
@@ -755,10 +874,12 @@ export class Hub {
 			return this.json(res, 400, { error: "Invalid request" });
 		}
 		if (!isRecord(body)) return this.json(res, 400, { error: "Invalid request" });
+		if (this.authenticate(req)?.id !== user.id) return this.json(res, 401, { error: "Not signed in" });
 		if (path === "/api/push/unsubscribe") return this.json(res, 200, { ok: true, removed: await push.remove(user.id, body.endpoint) });
 		try {
 			if (path === "/api/push/prefs") return this.json(res, 200, { ok: true, prefs: await push.setPrefs(user.id, body) });
-			await push.add(user.id, body.subscription);
+			const token = parseCookies(req.headers.cookie)[this.cookieName];
+			await push.add(user.id, body.subscription, this.sessions.googlePolicy(token));
 		} catch (error) {
 			if (error instanceof PushInputError) return this.json(res, 400, { error: error.message });
 			throw error;
@@ -811,8 +932,8 @@ export class Hub {
 			const seconds = Math.ceil(waitMs / 1000);
 			return this.json(res, 429, { error: `Please wait ${seconds}s before trying again`, retryAfter: seconds }, { "Retry-After": String(seconds) });
 		}
-		const user = this.options.config.users[body.user];
-		const ok = user ? await verifyPassword(body.password, user.passwordHash) : await verifyAgainstDummy(body.password);
+		const user = Object.hasOwn(this.options.config.users, body.user) ? this.options.config.users[body.user] : undefined;
+		const ok = user?.passwordHash ? await verifyPassword(body.password, user.passwordHash) : await verifyAgainstDummy(body.password);
 		// Password verification is asynchronous; a config reload may have revoked this credential.
 		if (!ok || !user || this.options.config.users[body.user]?.passwordHash !== user.passwordHash) {
 			this.throttle.recordFailure(body.user);
@@ -1726,7 +1847,7 @@ export class Hub {
 	}
 
 	private validBrowserSession(browser: BrowserConn): boolean {
-		return this.sessions.get(browser.sessionToken) === browser.user.id && Object.hasOwn(this.options.config.users, browser.user.id);
+		return this.sessionUser(browser.sessionToken) === browser.user.id && Object.hasOwn(this.options.config.users, browser.user.id);
 	}
 
 	private browserAuthenticated(browser: BrowserConn): boolean {

@@ -542,7 +542,7 @@ test("reloading the config applies user changes live and signs out removed or re
 			},
 			history: { maxMessagesPerAgent: 75 },
 		});
-		assert.deepEqual(result, { added: ["carol"], removed: ["johnny"], passwordChanged: ["arnab"], restartRequired: true });
+		assert.deepEqual(result, { added: ["carol"], removed: ["johnny"], passwordChanged: ["arnab"], googleChanged: [], restartRequired: true });
 		assert.equal(await johnnyClosed, 4003);
 		assert.equal(await arnabClosed, 4003);
 
@@ -561,7 +561,7 @@ test("reloading the config applies user changes live and signs out removed or re
 
 		// A reload that changes nothing reports nothing.
 		const same = await fx.hub.reloadConfig((fx.hub as any).options.config);
-		assert.deepEqual(same, { added: [], removed: [], passwordChanged: [], restartRequired: false });
+		assert.deepEqual(same, { added: [], removed: [], passwordChanged: [], googleChanged: [], restartRequired: false });
 	} finally {
 		await fx.cleanup();
 	}

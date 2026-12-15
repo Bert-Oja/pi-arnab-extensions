@@ -9,7 +9,14 @@ import { STAT_LIMITS } from "./protocol.ts";
 export interface ConsoleUser {
 	displayName: string;
 	/** `scrypt$N$r$p$salt$hash` (see auth.ts). Never a plaintext password. */
-	passwordHash: string;
+	passwordHash?: string;
+	/** Case-insensitive Google sign-in allowlist. No account is created from an OAuth claim. */
+	emails?: string[];
+}
+
+export interface GoogleOAuthConfig {
+	clientId: string;
+	clientSecretFile: string;
 }
 
 /** One source of server stats: a command that prints meters as JSON, or a built-in reader. */
@@ -72,7 +79,10 @@ export interface ConsoleConfig {
 		 * No forwarded headers are ever trusted.
 		 */
 		secure: boolean;
+		/** Browser-facing origin, independent of the address the hub binds to. */
+		publicUrl?: string;
 	};
+	oauth?: { providers: { google: GoogleOAuthConfig } };
 	users: Record<string, ConsoleUser>;
 	/** Who may see and talk to which agent; see access.ts. Empty means everyone may chat with every team agent. */
 	access: AccessConfig;
@@ -126,6 +136,7 @@ export interface ConsolePaths {
 	images: string;
 	stateFile: string;
 	sessionsFile: string;
+	oauthBindingsFile: string;
 	/** Web Push keys and subscriptions (the private key is in here: owner-only). */
 	pushFile: string;
 }
@@ -141,6 +152,7 @@ export function consolePaths(dir: string): ConsolePaths {
 		images: join(state, "images"),
 		stateFile: join(state, "state.json"),
 		sessionsFile: join(state, "sessions.json"),
+		oauthBindingsFile: join(state, "oauth-bindings.json"),
 		pushFile: join(state, "push.json"),
 	};
 }
@@ -171,6 +183,41 @@ function parseBasePath(raw: unknown): string {
 	throw new ConfigError("server.basePath must be / or an absolute path such as /agents, with plain URL path segments");
 }
 
+function parsePublicUrl(raw: unknown): string | undefined {
+	if (raw === undefined) return undefined;
+	// host/port are the bind address; behind a proxy only the operator knows the
+	// browser-facing origin. It is a server property, not a provider credential.
+	const url = typeof raw === "string" && /^https?:\/\/[^/\\?#@%\s]+\/?$/.test(raw) ? URL.parse(raw) : null;
+	if (!url || (url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) {
+		throw new ConfigError("server.publicUrl must be an HTTPS origin without a path, query or fragment (HTTP is allowed on loopback)");
+	}
+	return url.origin;
+}
+
+function parseOAuth(raw: unknown, publicUrl: string | undefined, secure: boolean): ConsoleConfig["oauth"] {
+	if (raw === undefined) return undefined;
+	if (!isRecord(raw) || Object.keys(raw).length !== 1 || !isRecord(raw.providers) ||
+		Object.keys(raw.providers).length !== 1 || !isRecord(raw.providers.google)) {
+		throw new ConfigError("oauth must contain exactly oauth.providers.google");
+	}
+	if (!publicUrl || secure !== publicUrl.startsWith("https:")) {
+		throw new ConfigError("OAuth requires server.publicUrl with matching server.secure (true for HTTPS)");
+	}
+	const { clientId, clientSecretFile } = raw.providers.google;
+	if (Object.keys(raw.providers.google).length !== 2 || typeof clientId !== "string" || clientId.length > 256 ||
+		!/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId) ||
+		typeof clientSecretFile !== "string" || !isAbsolute(clientSecretFile) || /[\x00-\x1f\x7f]/.test(clientSecretFile)) {
+		throw new ConfigError("oauth.providers.google requires a Google OAuth clientId and an absolute clientSecretFile path");
+	}
+	return { providers: { google: { clientId, clientSecretFile } } };
+}
+
+const EMAIL_ADDRESS = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}$/i;
+
+export function normalizeEmail(raw: unknown): string | undefined {
+	return typeof raw === "string" && raw.length <= 254 && EMAIL_ADDRESS.test(raw) ? raw.toLowerCase() : undefined;
+}
+
 /** Validates untrusted JSON and fills defaults. Throws ConfigError with a precise message. */
 export function parseConfig(raw: unknown): ConsoleConfig {
 	if (!isRecord(raw)) throw new ConfigError("config must be a JSON object");
@@ -190,10 +237,13 @@ export function parseConfig(raw: unknown): ConsoleConfig {
 		throw new ConfigError("server.port must be an integer from 0 to 65535");
 	}
 	if (typeof secure !== "boolean") throw new ConfigError("server.secure must be true or false");
+	const publicUrl = parsePublicUrl(server.publicUrl);
+	const oauth = parseOAuth(raw.oauth, publicUrl, secure);
 
 	const usersRaw = raw.users === undefined ? {} : raw.users;
 	if (!isRecord(usersRaw)) throw new ConfigError("users must be an object");
-	const users: Record<string, ConsoleUser> = {};
+	const userEntries: Array<[string, ConsoleUser]> = [];
+	const allowedEmails = new Set<string>();
 	for (const [id, value] of Object.entries(usersRaw)) {
 		const idProblem = userIdProblem(id);
 		if (idProblem) throw new ConfigError(idProblem);
@@ -202,11 +252,24 @@ export function parseConfig(raw: unknown): ConsoleConfig {
 		if (typeof displayName !== "string" || !displayName.trim() || displayName.length > 64) {
 			throw new ConfigError(`users.${id}.displayName must be a non-empty string (max 64)`);
 		}
-		if (typeof value.passwordHash !== "string" || !value.passwordHash.startsWith("scrypt$")) {
+		const { passwordHash } = value;
+		if (passwordHash !== undefined && (typeof passwordHash !== "string" || !passwordHash.startsWith("scrypt$"))) {
 			throw new ConfigError(`users.${id}.passwordHash must be a scrypt hash (create one with: pi-team-console add-user ${id})`);
 		}
-		users[id] = { displayName: displayName.trim(), passwordHash: value.passwordHash };
+		const emails: string[] = [];
+		if (value.emails !== undefined) {
+			if (!Array.isArray(value.emails) || value.emails.length > 32) throw new ConfigError(`users.${id}.emails must be a list of up to 32 emails`);
+			for (const entry of value.emails) {
+				const email = normalizeEmail(entry);
+				if (!email || allowedEmails.has(email)) throw new ConfigError("OAuth emails must be valid and unique (case-insensitive)");
+				allowedEmails.add(email);
+				emails.push(email);
+			}
+		}
+		if (!passwordHash && !(oauth && emails.length)) throw new ConfigError(`users.${id} needs a passwordHash or enabled OAuth and at least one email`);
+		userEntries.push([id, { displayName: displayName.trim(), ...(passwordHash ? { passwordHash } : {}), ...(emails.length ? { emails: emails.sort() } : {}) }]);
 	}
+	const users = Object.fromEntries(userEntries);
 
 	const historyRaw = raw.history === undefined ? {} : raw.history;
 	if (!isRecord(historyRaw)) throw new ConfigError("history must be an object");
@@ -222,7 +285,7 @@ export function parseConfig(raw: unknown): ConsoleConfig {
 		throw error;
 	}
 	const sessionControls = parseSessionControls(raw.sessionControls, users);
-	return { server: { name: name.trim(), host: host.trim(), port, basePath, secure }, users, access, ...(sessionControls ? { sessionControls } : {}), history: { maxMessagesPerAgent: max }, serverStats: parseServerStats(raw.serverStats), push: parsePush(raw.push), toolDetails: parseToolDetails(raw.toolDetails), messageDetails: parseSwitch("messageDetails", raw.messageDetails, DEFAULT_CONFIG.messageDetails) };
+	return { server: { name: name.trim(), host: host.trim(), port, basePath, secure, ...(publicUrl ? { publicUrl } : {}) }, ...(oauth ? { oauth } : {}), users, access, ...(sessionControls ? { sessionControls } : {}), history: { maxMessagesPerAgent: max }, serverStats: parseServerStats(raw.serverStats), push: parsePush(raw.push), toolDetails: parseToolDetails(raw.toolDetails), messageDetails: parseSwitch("messageDetails", raw.messageDetails, DEFAULT_CONFIG.messageDetails) };
 }
 
 function parseSessionControls(raw: unknown, users: Record<string, ConsoleUser>): SessionControlsConfig | undefined {
@@ -355,8 +418,9 @@ export async function loadConfig(path: string): Promise<ConsoleConfig> {
 	let raw: unknown;
 	try {
 		raw = JSON.parse(text);
-	} catch (error) {
-		throw new ConfigError(`${path} is not valid JSON: ${(error as Error).message}`);
+	} catch {
+		// JSON.parse diagnostics can contain snippets of the private config.
+		throw new ConfigError(`${path} is not valid JSON`);
 	}
 	return parseConfig(raw);
 }

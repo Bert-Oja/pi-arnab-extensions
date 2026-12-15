@@ -41,7 +41,7 @@ test("init writes a private starter config with a verifiable first user and refu
 		const config = JSON.parse(await readFile(path, "utf8"));
 		assert.equal(config.users.arnab.displayName, "Arnab");
 		assert.equal(config.server.secure, false);
-		assert.ok(await verifyPassword("correct-horse-battery", config.users.arnab.passwordHash));
+		assert.ok(await verifyPassword("correct-horse-battery", config.users.arnab.passwordHash!));
 		assert.doesNotMatch(await readFile(path, "utf8"), /correct-horse/);
 		assert.doesNotMatch(first.stdout.join(""), /correct-horse/);
 
@@ -57,14 +57,14 @@ test("add-user adds and updates users while preserving the rest of the config", 
 		assert.equal(await runCli(["add-user", "johnny", "--name", "Johnny", "--password-stdin"], io(dir, [], "johnny-password-9\n")), 0);
 		let config = JSON.parse(await readFile(join(dir, "config.json"), "utf8"));
 		assert.deepEqual(Object.keys(config.users).sort(), ["arnab", "johnny"]);
-		assert.ok(await verifyPassword("johnny-password-9", config.users.johnny.passwordHash));
-		assert.ok(await verifyPassword("first-password-1", config.users.arnab.passwordHash));
+		assert.ok(await verifyPassword("johnny-password-9", config.users.johnny.passwordHash!));
+		assert.ok(await verifyPassword("first-password-1", config.users.arnab.passwordHash!));
 
 		// Changing a password keeps the existing display name.
 		assert.equal(await runCli(["add-user", "johnny", "--password-stdin"], io(dir, [], "another-password-2")), 0);
 		config = JSON.parse(await readFile(join(dir, "config.json"), "utf8"));
 		assert.equal(config.users.johnny.displayName, "Johnny");
-		assert.ok(await verifyPassword("another-password-2", config.users.johnny.passwordHash));
+		assert.ok(await verifyPassword("another-password-2", config.users.johnny.passwordHash!));
 		assert.equal((await stat(join(dir, "config.json"))).mode & 0o777, 0o600);
 	});
 });

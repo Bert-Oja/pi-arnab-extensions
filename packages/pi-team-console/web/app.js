@@ -150,17 +150,20 @@ function resetSessionControls() {
 	if (pendingAgent?.source === "start") pendingAgent = null;
 	sessionControls.reset();
 }
+let googleFailed = false;
 {
-	const fromUrl = new URLSearchParams(location.search).get("agent");
+	const url = new URL(location.href);
+	const fromUrl = url.searchParams.get("agent");
+	googleFailed = url.searchParams.getAll("auth").includes("google-failed");
 	const basePath = appUrl("./").pathname;
 	// Some proxies serve the mounted page without redirecting its slashless browser URL.
-	const slashless = `${location.pathname}/` === basePath;
-	if (fromUrl) {
-		history.replaceState(null, "", slashless ? basePath : location.pathname);
-		requestAgent(fromUrl);
-	} else if (slashless) {
-		history.replaceState(history.state, "", `${basePath}${location.search}${location.hash}`);
-	}
+	const slashless = `${url.pathname}/` === basePath;
+	if (slashless) url.pathname = basePath;
+	// On a failed callback remove only our flag. Normal notification links are one-shot.
+	if (googleFailed) url.searchParams.delete("auth", "google-failed");
+	else if (fromUrl) url.searchParams.delete("agent");
+	if (googleFailed || fromUrl || slashless) history.replaceState(history.state, "", url);
+	if (fromUrl) requestAgent(fromUrl);
 }
 
 function handle(m) {
@@ -341,7 +344,56 @@ function connect() {
 // ─── Login / session ─────────────────────────────────────────────────────────
 
 let wired = false;
+let authOptionsRequest;
+let googleStartRequest;
+const googleButton = $("google-signin");
+const googleSignInError = "Google sign-in failed. Please try again or sign in with a password.";
+
+async function refreshAuthOptions() {
+	authOptionsRequest?.abort();
+	const request = new AbortController();
+	authOptionsRequest = request;
+	googleButton.hidden = true;
+	try {
+		const res = await fetch(appUrl("api/auth/options"), { cache: "no-store", signal: request.signal });
+		const options = res.ok ? await res.json() : null;
+		if (!request.signal.aborted) googleButton.hidden = options?.google !== true;
+	} catch {
+		// An older or unreachable hub still supports the password form.
+	}
+}
+
+async function startGoogleSignIn() {
+	const request = new AbortController();
+	googleStartRequest = request;
+	const err = $("loginerr");
+	err.textContent = "";
+	googleButton.disabled = true;
+	try {
+		// Establish the short-lived cookie on the hub, then leave for Google. A form redirect
+		// could be blocked by the page's form-action policy.
+		const res = await fetch(appUrl("auth/start/google"), { method: "POST", cache: "no-store", signal: request.signal });
+		if (!res.ok) throw new Error("Google sign-in start failed");
+		const body = await res.json();
+		if (typeof body?.url !== "string") throw new Error("Missing Google auth URL");
+		const url = new URL(body.url);
+		// The hub validates the exact Google origin. Never navigate to a non-HTTP URL.
+		if (url.protocol !== "https:" && !(url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))) {
+			throw new Error("Unexpected Google auth URL");
+		}
+		if (!request.signal.aborted) window.location.assign(url.href);
+	} catch {
+		if (!request.signal.aborted) err.textContent = googleSignInError;
+	} finally {
+		googleStartRequest = undefined;
+		googleButton.disabled = false;
+	}
+}
+
 function showApp(user) {
+	authOptionsRequest?.abort();
+	googleStartRequest?.abort();
+	googleFailed = false;
 	composerUser(user.id);
 	store.user = user;
 	$("login").hidden = true;
@@ -373,8 +425,11 @@ function showLogin() {
 	$("banner").hidden = true;
 	$("app").hidden = true;
 	$("login").hidden = false;
+	$("loginerr").textContent = googleFailed ? googleSignInError : "";
+	googleFailed = false;
 	$("lp").value = "";
 	$("lu").focus();
+	void refreshAuthOptions();
 }
 
 async function login(e) {
@@ -473,6 +528,7 @@ function wire() {
 }
 
 $("loginform").addEventListener("submit", login);
+googleButton.addEventListener("click", startGoogleSignIn);
 $("logout").addEventListener("click", (e) => {
 	e.stopPropagation();
 	logout();
