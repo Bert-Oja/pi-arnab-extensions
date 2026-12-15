@@ -54,6 +54,7 @@ export class ModelPickerState {
 		this.send = send;
 		this.nextId = 0;
 		this.cache = new Map();
+		this.policyRevision = undefined;
 		this.favorites = [];
 		this.agent = null;
 		this.ready = false;
@@ -82,7 +83,18 @@ export class ModelPickerState {
 	reset() {
 		this.sync(null, false);
 		this.cache.clear();
+		this.policyRevision = undefined;
 		this.favorites = [];
+	}
+
+	setPolicy(revision) {
+		if (revision === this.policyRevision) return;
+		this.policyRevision = revision;
+		this.cache.clear();
+		if (this.panel) {
+			this.close();
+			this.open();
+		}
 	}
 
 	open() {

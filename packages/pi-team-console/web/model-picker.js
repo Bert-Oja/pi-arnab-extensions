@@ -154,7 +154,7 @@ export function createModelPicker(send, onCurrent, toast) {
 		}
 		for (const group of groups.values()) content.append(group);
 		if (!rows.length) {
-			const text = query.trim() ? "No matches." : catalog ? "No models available." : "No catalog loaded.";
+			const text = query.trim() ? "No matches." : !catalog ? "No catalog loaded." : state.policyRevision ? "No permitted models available." : "No models available.";
 			content.append(element("p", "mp-empty", text));
 		}
 		list.replaceChildren(content);
@@ -324,6 +324,10 @@ export function createModelPicker(send, onCurrent, toast) {
 			renderPanel();
 		},
 		pruneCache: (agents) => state.pruneCache(agents),
+		policy(revision) {
+			state.setPolicy(revision);
+			renderPanel();
+		},
 		favorites(values) {
 			state.setFavorites(values);
 			renderPanel();

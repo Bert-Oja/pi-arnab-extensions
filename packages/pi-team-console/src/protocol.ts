@@ -228,6 +228,8 @@ export const STAT_LIMITS = { sources: 12, pinned: 3, meters: 4, sourceLabel: 16,
 export interface AgentStatus {
 	/** The bridge supports the structured model picker. */
 	modelPicker?: boolean;
+	/** The bridge enforces hub-supplied restrictions on chat /model commands. */
+	modelSwitchPolicy?: true;
 	/** This root interactive bridge supports a graceful shutdown request. */
 	sessionClose?: boolean;
 	busy?: boolean;
@@ -376,6 +378,8 @@ export interface PromptFromWeb {
 	author: MessageAuthor;
 	text: string;
 	replyTo?: { title: string };
+	/** Set only by the hub, for an authorized /model command from a restricted user. */
+	modelSwitch?: readonly string[];
 }
 
 export type HubToBridge =
@@ -425,7 +429,8 @@ export type HubToBrowser =
 	| TerminalUpdate
 	| (ModelReply & { agentKey: string })
 	| { type: "modelFavorites"; favorites: ModelPreset[] }
-	| { type: "hello"; user: UserInfo; protocol: number; /** Display names of every user, keyed by id, to label marks set by others. */ users?: Record<string, string>; modelFavorites?: ModelPreset[]; sendClock?: number }
+	| { type: "modelSwitchPolicy"; revision?: string }
+	| { type: "hello"; user: UserInfo; protocol: number; /** Display names of every user, keyed by id, to label marks set by others. */ users?: Record<string, string>; modelFavorites?: ModelPreset[]; modelSwitchRevision?: string; sendClock?: number }
 	| { type: "agents"; agents: AgentSummary[]; teams: string[]; sessionControls?: { profiles: Array<{ id: string; label: string }> } }
 	| { type: "sessionControlResult"; requestId: string; action: "start" | "close"; ok: boolean; agentKey?: string; error?: string }
 	| { type: "stats"; sources: StatSource[] }

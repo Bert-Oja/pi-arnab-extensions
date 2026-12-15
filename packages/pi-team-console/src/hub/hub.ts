@@ -10,11 +10,12 @@ import { fileURLToPath } from "node:url";
 
 import { WebSocket, WebSocketServer } from "ws";
 
-import { atLeast, DEFAULT_EPHEMERAL, isEmptyAccess, levelFor, type AgentRef, type Level } from "../access.ts";
+import { atLeast, DEFAULT_EPHEMERAL, hasAgentAccessRules, levelFor, type AgentRef, type Level } from "../access.ts";
 import { LoginThrottle, SessionStore, SESSION_TTL_MS, verifyAgainstDummy, verifyPassword } from "../auth.ts";
 import { DEFAULT_SESSION_CONTROLS, sessionProfiles, type ConsoleConfig, type ConsolePaths } from "../config.ts";
 import { MAX_IMAGE_BYTES, sniffImage } from "../image.ts";
 import { isThinkingLevel, MAX_MODEL_FAVORITES, MAX_MODEL_OPTIONS, parseModelPreset, type ModelOption } from "../model-picker.ts";
+import { allowsModelSwitch, webModelArgs } from "../model-switch.ts";
 import { isSubagentTool, MAX_SUBAGENT_MODELS, reportedModelRef, subagentModelText } from "../subagent-model.ts";
 import { MARK_DETAILS_MAX, MARK_TITLE_MAX, PROTOCOL_VERSION, STATUS_ITEMS_MAX, TASK_ITEMS_MAX, NOTE_BODY_MAX, TOOL_DETAIL_MAX, excerpt } from "../protocol.ts";
 import type {
@@ -429,7 +430,14 @@ export class Hub {
 		};
 		const signedOut = new Set([...removed, ...passwordChanged]);
 		const revokeSessions = this.sessions.destroyUsers(signedOut);
-		for (const browser of this.browsers) if (signedOut.has(browser.user.id)) this.signOutBrowser(browser);
+		for (const browser of this.browsers) {
+			const { id } = browser.user;
+			if (signedOut.has(id)) this.signOutBrowser(browser);
+			else if (JSON.stringify(previous.access.users[id]?.modelSwitch) !== JSON.stringify(next.access.users[id]?.modelSwitch)) {
+				const revision = this.modelSwitchRevision(id);
+				if (this.browserAuthenticated(browser)) this.send(browser.ws, { type: "modelSwitchPolicy", ...(revision ? { revision } : {}) });
+			}
+		}
 		this.store.setMaxMessages(next.history.maxMessagesPerAgent);
 		if (JSON.stringify(previous.serverStats) !== JSON.stringify(next.serverStats)) {
 			this.stats.stop();
@@ -869,7 +877,7 @@ export class Hub {
 		if (!known?.registryId || known.ephemeral) return undefined;
 		// Remembered before teams were recorded: with access rules in force an unknown team could hide a team-level
 		// "none", so such an agent counts as outside the registry (the fail-closed side) until the registry lists it.
-		if (!known.teams && !isEmptyAccess(this.options.config.access)) return undefined;
+		if (!known.teams && hasAgentAccessRules(this.options.config.access)) return undefined;
 		return { registryId: known.registryId, teams: known.teams ?? [] };
 	}
 
@@ -1632,6 +1640,15 @@ export class Hub {
 
 	// ── model picker request routing ───────────────────────────────────────────
 
+	private modelSwitch(userId: string): readonly string[] | undefined {
+		return this.options.config.access.users[userId]?.modelSwitch;
+	}
+
+	private modelSwitchRevision(userId: string): string | undefined {
+		const patterns = this.modelSwitch(userId);
+		return patterns && createHash("sha256").update(JSON.stringify(patterns)).digest("hex");
+	}
+
 	private forwardModelRequest(browser: BrowserConn, message: ModelRequest & { agentKey: string }): void {
 		const { requestId, agentKey } = message;
 		if (typeof requestId !== "string" || !/^[\w-]{1,80}$/.test(requestId) || !isValidAgentKey(agentKey)) return;
@@ -1647,6 +1664,7 @@ export class Hub {
 		if (message.type === "modelApply" && agent.status.busy) return fail("The agent is busy. Wait until it is idle to apply.");
 		const preset = message.type === "modelApply" ? parseModelPreset(message.preset) : undefined;
 		if (message.type === "modelApply" && !preset) return fail("Invalid model preset.");
+		if (preset && !allowsModelSwitch(this.modelSwitch(user), preset.ref)) return fail("This model is not allowed for your account.");
 		const pending = [...this.pendingModels.values()].filter((entry) => entry.browser === browser);
 		if (pending.some((entry) => entry.requestId === requestId)) return;
 		if (pending.length >= MAX_PENDING_MODEL_REQUESTS_PER_BROWSER) return fail("Wait for the previous model requests to finish.");
@@ -1690,8 +1708,10 @@ export class Hub {
 		}
 		if (!Array.isArray(reply.models)) return fail("The agent did not return a model list.");
 		const models: ModelOption[] = [];
+		const patterns = this.modelSwitch(user);
 		for (const entry of reply.models.slice(0, MAX_MODEL_OPTIONS)) {
 			if (!isRecord(entry) || typeof entry.provider !== "string" || typeof entry.id !== "string" || entry.ref !== `${entry.provider}/${entry.id}` || !parseModelPreset({ ref: entry.ref })) continue;
+			if (!allowsModelSwitch(patterns, entry.ref)) continue;
 			const thinkingLevels = Array.isArray(entry.thinkingLevels) ? [...new Set(entry.thinkingLevels.slice(0, 20).filter(isThinkingLevel))] : [];
 			models.push({ ref: entry.ref, provider: entry.provider, id: entry.id, thinkingLevels, ...(typeof entry.name === "string" ? { name: entry.name.slice(0, 120) } : {}) });
 		}
@@ -1720,7 +1740,8 @@ export class Hub {
 		const browser: BrowserConn = { ws, user, sessionToken, alive: true, sessionRequests: new Set() };
 		this.browsers.add(browser);
 		const users = Object.fromEntries(Object.entries(this.options.config.users).map(([id, entry]) => [id, entry.displayName]));
-		this.send(ws, { type: "hello", user, protocol: PROTOCOL_VERSION, users, modelFavorites: this.store.modelFavorites(user.id), sendClock: Date.now() });
+		const modelSwitchRevision = this.modelSwitchRevision(user.id);
+		this.send(ws, { type: "hello", user, protocol: PROTOCOL_VERSION, users, modelFavorites: this.store.modelFavorites(user.id), ...(modelSwitchRevision ? { modelSwitchRevision } : {}), sendClock: Date.now() });
 		void this.agentsMessage(user.id).then((message) => this.send(ws, message));
 		if (this.stats.configured) {
 			this.send(ws, { type: "stats", sources: this.stats.snapshot() });
@@ -1808,6 +1829,11 @@ export class Hub {
 			if (text.length > MAX_TEXT_CHARS) return respond("rejected", `Message too long (max ${MAX_TEXT_CHARS} characters)`);
 			const live = this.activeAgent(key);
 			if (!live) return respond("missing", "This agent is not connected to the web UI.");
+			const modelArgs = webModelArgs(text);
+			const commandPolicy = () => modelArgs ? this.modelSwitch(user.id) : undefined;
+			if (commandPolicy() !== undefined && live.status.modelSwitchPolicy !== true) {
+				return respond("rejected", "Use the model picker. This agent’s bridge does not support restricted /model commands.");
+			}
 			const allowed = () => readable() && this.activeAgent(key) === live && live.ws.readyState === WebSocket.OPEN && !this.sessionClosing(key);
 			if (!allowed()) return respond("missing", "This session is closing.");
 			// Don't accept a session close in the middle of persisting and forwarding this prompt.
@@ -1835,11 +1861,13 @@ export class Hub {
 				if (!stored) return respond("unknown", "Delivery not confirmed; the session or retry window changed.");
 				this.broadcastToViewers(key, () => ({ type: "message", agentKey: key, message: stored }));
 				this.scheduleAgents();
-				if (!allowed()) {
+				// Re-read policy after the history write: a config reload may have added a restriction.
+				const modelSwitch = commandPolicy();
+				if (!allowed() || (modelSwitch !== undefined && live.status.modelSwitchPolicy !== true)) {
 					if (readable()) respond("saved", undefined, true);
 					return;
 				}
-				this.send(live.ws, { type: "prompt", messageId: stored.id, author, text, ...(replyTo ? { replyTo: { title: replyTo.title } } : {}) });
+				this.send(live.ws, { type: "prompt", messageId: stored.id, author, text, ...(replyTo ? { replyTo: { title: replyTo.title } } : {}), ...(modelSwitch !== undefined ? { modelSwitch } : {}) });
 				// Only the first submission answers a review, and only after saving and forwarding it.
 				if (replyTo && !message.keepMark && this.store.answerFlags(key, replyTo.messageId, user.id).length > 0) this.broadcastMarks(key);
 				respond("saved");

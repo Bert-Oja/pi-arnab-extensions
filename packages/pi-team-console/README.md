@@ -674,6 +674,41 @@ its model or thinking level is unavailable for the agent, it can’t be applied.
 View-only and offline agents don’t offer model switching. After upgrading the
 hub, reload each agent’s bridge once to enable the picker for that agent.
 
+### Limit model switches per user
+
+Optionally set `access.users.<id>.modelSwitch` in the hub's `config.json`.
+It applies to model targets in Team Console for that signed-in user, across
+agents they already have `chat` access to. Omit it to allow any model the
+agent makes available. An empty list (`[]`) disallows all model switches
+through the console's picker and chat commands without removing chat access.
+
+```json
+{
+  "access": {
+    "users": {
+      "reviewer": {
+        "modelSwitch": ["openai/gpt-5-mini", "anthropic/claude-haiku-*"]
+      }
+    }
+  }
+}
+```
+
+Use case-sensitive `provider/model` references. A single trailing `*` matches
+any suffix within that provider (`anthropic/*` allows the whole provider).
+Regex is not supported. The picker and `/model list` show only allowed options;
+`/model <name>` resolves the query as usual, then checks the exact target. The
+current model remains visible and is not changed automatically. An older bridge
+that already supports the picker can still switch through the picker, but
+restricted `/model` commands with arguments are refused until the bridge is
+updated and reloaded.
+
+The hub can apply changes to this config through [config reload](#applying-access-changes).
+Requests already sent to Pi may finish. This is not a spending cap or a Pi-wide
+policy: ordinary chat, `/thinking`, terminal control, Discord, and model changes
+made by Pi itself are unchanged. For a hard usage restriction, also constrain
+model availability or credentials at the session or provider level.
+
 ## Sending a chat message
 
 Send keeps your draft and quote in the open tab until the hub confirms that the
@@ -694,8 +729,9 @@ Handled by the bridge and never sent to the model: `/model [list [filter]|<name>
 `/thinking [level]`, `/reload` (queued while busy), `/compact [instructions]`
 (refused while the agent is working, because Pi's compaction would interrupt the
 turn), `/compact-at [250k|off|default|global 250k]` (only for agents with `pi-compact-at`), `/stop` (also cancels a running compaction), `/help`. An unknown
-`/command` is rejected. Paths such as `/home/me/x` and messages with a leading
-space are ordinary text. Discord keeps its `!` commands.
+`/command` is rejected. The console trims leading whitespace before checking for
+commands. Paths such as `/home/me/x` are ordinary text. Discord keeps its `!`
+commands.
 
 `/model list [filter]` refreshes the selected agent’s model catalog before
 listing it. If the refresh fails or times out, the reply warns that the results

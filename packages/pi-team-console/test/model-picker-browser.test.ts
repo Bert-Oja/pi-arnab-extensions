@@ -108,6 +108,26 @@ test("an agent catalog is required to apply; a partial refresh warns but allows 
 	assert.equal(state.canApply, false, "refresh before retrying an apply that may have partially succeeded");
 });
 
+test("a changed model policy removes cached choices and ignores the pre-change catalog request", () => {
+	const { state, open, catalogReply } = setup();
+	open();
+	assert.equal(state.stage(secondary.ref), true);
+	state.refresh();
+	const oldReply = catalogReply();
+	state.setPolicy("restricted");
+	assert.equal(state.catalog, undefined);
+	assert.equal(state.draft, null);
+	assert.equal(state.canApply, false);
+	assert.equal(state.receive(oldReply), null);
+	state.receive(catalogReply({ models: [primary] }));
+	assert.equal(state.stage(secondary.ref), false);
+	const catalog = state.catalog;
+	state.setPolicy("restricted");
+	assert.equal(state.catalog, catalog);
+	state.setPolicy(undefined);
+	assert.equal(state.catalog, undefined, "lifting the policy also refreshes the model choices");
+});
+
 test("late catalog and apply replies do not leak across refresh, selection, ACL change or socket disconnect", () => {
 	const { state, open, catalogReply, last } = setup();
 	open();

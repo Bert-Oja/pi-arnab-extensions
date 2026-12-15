@@ -170,6 +170,7 @@ function handle(m) {
 			store.user = m.user;
 			for (const [id, name] of Object.entries(m.users ?? {})) store.users.set(id, name);
 			store.userCount = Object.keys(m.users ?? {}).length;
+			modelPicker.policy(m.modelSwitchRevision);
 			modelPicker.favorites(m.modelFavorites);
 			composerConnection(m.sendClock);
 			renderUser();
@@ -179,6 +180,9 @@ function handle(m) {
 			break;
 		case "modelFavorites":
 			modelPicker.favorites(m.favorites);
+			break;
+		case "modelSwitchPolicy":
+			modelPicker.policy(m.revision);
 			break;
 		case "modelCatalogResult":
 		case "modelApplyResult":

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { DEFAULT_ACCESS, levelFor, parseAccess, type AccessConfig } from "../src/access.ts";
+import { DEFAULT_ACCESS, hasAgentAccessRules, levelFor, parseAccess, type AccessConfig } from "../src/access.ts";
+import { allowsModelSwitch, webModelArgs } from "../src/model-switch.ts";
 import { ConfigError, DEFAULT_CONFIG, parseConfig, saveConfig, userIdProblem } from "../src/config.ts";
 
 const ID = "11111111-1111-4111-8111-111111111111";
@@ -85,9 +86,35 @@ test("access is part of the config: parsed with the users, and left out of the f
 		assert.equal("access" in JSON.parse(await readFile(join(dir, "empty.json"), "utf8")), false);
 		await saveConfig(join(dir, "set.json"), config);
 		assert.equal(JSON.parse(await readFile(join(dir, "set.json"), "utf8")).access.users.sam.agents, "view");
+		await saveConfig(join(dir, "model-only.json"), parseConfig({ users, access: { users: { sam: { modelSwitch: [] } } } }));
+		const roundTrip = parseConfig(JSON.parse(await readFile(join(dir, "model-only.json"), "utf8")));
+		assert.deepEqual(roundTrip.access.users.sam?.modelSwitch, []);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
+});
+
+test("model switch rules match exact refs or only a provider-qualified prefix", () => {
+	const access = parseAccess({ users: { sam: { modelSwitch: ["demo/one", "other/vendor/mini-*", "wide/*"] }, priya: { modelSwitch: [] } } }, ["sam", "priya", "alex"]);
+	const permits = (ref: string) => allowsModelSwitch(access.users.sam?.modelSwitch, ref);
+	for (const ref of ["demo/one", "other/vendor/mini-1", "wide/vendor/two"]) assert.ok(permits(ref), ref);
+	for (const ref of ["demo/one-more", "DEMO/one", "other/vendor/mini", "others/vendor/mini-1", "wideb/two"]) assert.ok(!permits(ref), ref);
+	assert.equal(allowsModelSwitch(access.users.priya?.modelSwitch, "demo/one"), false);
+	assert.equal(allowsModelSwitch(access.users.alex?.modelSwitch, "demo/one"), true);
+	assert.equal(levelFor(access, "priya", agent(["ml"]), 3), "chat");
+	assert.equal(hasAgentAccessRules(access), false);
+	assert.equal(hasAgentAccessRules({ ...access, default: { agents: "view" } }), true);
+	assert.equal(webModelArgs("/MoDeL\u00a0\ntest/foo"), "test/foo");
+	assert.equal(webModelArgs("/model\t"), "");
+	assert.equal(webModelArgs("/model/config.json"), undefined);
+	assert.equal(webModelArgs("/model-foo"), undefined);
+});
+
+test("model switch rules reject malformed lists, wildcard syntax, and oversized input", () => {
+	for (const modelSwitch of [null, "test/foo", [123], ["*"], ["test"], ["/foo"], ["test/"], ["test*/foo"], ["test/*foo"], ["test/foo**"], ["test/f?o"], ["test/[a]"], ["test/ f"], [`test/${"a".repeat(252)}`], Array(129).fill("test/foo")]) {
+		assert.throws(() => parseConfig({ users, access: { users: { sam: { modelSwitch } } } }), /access\.users\.sam\.modelSwitch/);
+	}
+	assert.throws(() => parseConfig({ users, access: { default: { modelSwitch: [] } } }), /unknown key/);
 });
 
 test("the user id 'all' is reserved because cards use it for everyone", () => {

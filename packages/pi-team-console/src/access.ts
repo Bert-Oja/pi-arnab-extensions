@@ -1,5 +1,7 @@
 // Who may see and talk to which agent. Pure: no I/O, so the rules are unit tested on their own.
 
+import { isModelSwitchList } from "./model-switch.ts";
+
 /** none: the agent does not exist for the user. view: read it. chat: read it and talk to it. */
 export type Level = "none" | "view" | "chat";
 
@@ -19,6 +21,8 @@ export interface UserGrants extends ClassGrants {
 	teams?: Record<string, Level>;
 	/** By team agent id (lower case), as listed by team_list_agents. */
 	agent?: Record<string, Level>;
+	/** Console model targets. Omitted allows any model the agent can use; [] allows none. */
+	modelSwitch?: readonly string[];
 }
 
 export interface EphemeralPolicy {
@@ -38,6 +42,13 @@ export interface AccessConfig {
 export const DEFAULT_ACCESS: AccessConfig = { default: {}, users: {} };
 
 export const isEmptyAccess = (access: AccessConfig): boolean => Object.keys(access.default).length === 0 && Object.keys(access.users).length === 0;
+
+/** A model-only entry does not change how legacy agent visibility is classified. */
+export function hasAgentAccessRules(access: AccessConfig): boolean {
+	return Object.keys(access.default).length > 0 || Object.values(access.users).some((grants) =>
+		grants.modelSwitch === undefined || Object.keys(grants).some((key) => key !== "modelSwitch"),
+	);
+}
 
 /** What the rules need to know about an agent. `undefined` (not in the team registry) means an ephemeral session. */
 export interface AgentRef {
@@ -129,8 +140,14 @@ export function parseAccess(raw: unknown, userIds: readonly string[]): AccessCon
 			const where = `access.users.${id}`;
 			if (!userIds.includes(id)) throw new AccessError(`${where}: no such user (users: ${userIds.join(", ") || "none"})`);
 			if (!isRecord(value)) throw new AccessError(`${where} must be an object`);
-			onlyKeys(where, value, ["agents", "ephemeral", "teams", "agent"]);
+			onlyKeys(where, value, ["agents", "ephemeral", "teams", "agent", "modelSwitch"]);
 			const grants: UserGrants = classGrants(where, value);
+			if (value.modelSwitch !== undefined) {
+				if (!isModelSwitchList(value.modelSwitch)) {
+					throw new AccessError(`${where}.modelSwitch must be an array of up to 128 provider/model references or provider-qualified prefixes ending in * (at most 256 characters each)`);
+				}
+				grants.modelSwitch = [...new Set(value.modelSwitch)];
+			}
 			if (value.teams !== undefined) {
 				grants.teams = table(`${where}.teams`, value.teams, (key) => (TEAM.test(key) ? undefined : "team names are lower case letters, digits, _ and -"));
 			}

@@ -16,6 +16,7 @@ import { teamRegistrySource } from "../hub/registry.ts";
 import { MAX_IMAGE_BYTES, sniffImage } from "../image.ts";
 import { STATUS_ITEMS_MAX } from "../protocol.ts";
 import { MAX_MODEL_OPTIONS, parseModelPreset } from "../model-picker.ts";
+import { allowsModelSwitch, isModelSwitchList, webModelArgs } from "../model-switch.ts";
 import { TaskReader, taskFileCandidates } from "./tasks.ts";
 import type { AgentStatus, ModelReply, ModelRequest, PromptFromWeb, SessionCloseReply, StatusItem, TaskItem } from "../protocol.ts";
 import { tmuxHint } from "../tmux.ts";
@@ -164,6 +165,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		// Compaction spends tokens and can run while no turn is active, so it reads as working.
 		return {
 			modelPicker: true,
+			modelSwitchPolicy: true,
 			sessionClose: !!ctx && canRequestShutdown(ctx),
 			busy: working(),
 			waitingForInput,
@@ -583,7 +585,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 	function handlePrompt(prompt: PromptFromWeb): void {
 		if (!client) return;
 		if (isControlMessage(prompt.text, "/")) {
-			void runControl(prompt.text);
+			void runControl(prompt);
 			return;
 		}
 		const text = formatWebPrompt(prompt);
@@ -646,11 +648,15 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		}
 	}
 
-	async function runControl(text: string): Promise<void> {
+	async function runControl(prompt: PromptFromWeb): Promise<void> {
 		const commandClient = client;
+		const { text, modelSwitch } = prompt;
 		let reply: string;
 		try {
-			reply = await runControlMessage(text, buildControlEnv(), [...WEB_COMMANDS, compactAtCommand], "/");
+			if (modelSwitch !== undefined && !isModelSwitchList(modelSwitch)) throw new Error("invalid model switch policy");
+			const args = webModelArgs(text);
+			const listing = args?.split(/\s+/, 1)[0]?.toLowerCase() === "list";
+			reply = await runControlMessage(text, buildControlEnv(modelSwitch, listing), [...WEB_COMMANDS, compactAtCommand], "/");
 		} catch (error) {
 			reply = `❌ Command failed: ${error instanceof Error ? error.message : String(error)}`;
 		}
@@ -675,7 +681,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		},
 	};
 
-	function buildControlEnv(): ControlEnv {
+	function buildControlEnv(modelSwitch: readonly string[] | undefined, listing: boolean): ControlEnv {
 		const commandClient = client;
 		const ctx = ctxRef;
 		if (!ctx) throw new Error("the session is not ready yet; try again in a moment");
@@ -683,13 +689,17 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 			isBusy: working,
 			statusLines: () => [],
 			currentModel: () => (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined),
-			availableModels: () =>
-				(ctx.modelRegistry.getAvailable() as Array<{ provider: string; id: string; name?: string }>).map((m) => ({
+			availableModels: () => {
+				const models = (ctx.modelRegistry.getAvailable() as Array<{ provider: string; id: string; name?: string }>).map((m) => ({
 					ref: `${m.provider}/${m.id}`,
 					provider: m.provider,
 					id: m.id,
 					...(m.name !== undefined ? { name: m.name } : {}),
-				})),
+				}));
+				// Filtering a fuzzy query could make it choose a different model. Only filter listings;
+				// authorize switches against the canonical target after normal resolution.
+				return listing ? models.filter((m) => allowsModelSwitch(modelSwitch, m.ref)) : models;
+			},
 			refreshModels: () => refreshModelCatalog(ctx.modelRegistry),
 			setModel: async (m) => {
 				if (client !== commandClient) throw new Error("the session changed; retry the model command");
@@ -697,6 +707,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 				if (applyingModel) throw new Error("a model change is already in progress");
 				const found = ctx.modelRegistry.find(m.provider, m.id);
 				if (!found) throw new Error(`model ${m.ref} is no longer available`);
+				if (!allowsModelSwitch(modelSwitch, `${found.provider}/${found.id}`)) throw new Error("this model is not allowed for your account");
 				applyingModel = true;
 				try {
 					return await pi.setModel(found);

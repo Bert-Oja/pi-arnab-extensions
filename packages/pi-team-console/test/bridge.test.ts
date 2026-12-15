@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { parseAccess } from "../src/access.ts";
+import { parseAccess, type AccessConfig } from "../src/access.ts";
 import piTeamConsole, { STARTUP_COUNT_RETRY_MS } from "../src/bridge/index.ts";
 import { BridgeClient } from "../src/bridge/client.ts";
 import { classifyForeignUserText, customNoteText, formatLimit, formatWebPrompt, toolLabel } from "../src/bridge/format.ts";
@@ -209,8 +209,9 @@ async function withExtension(
 		ctx: ReturnType<typeof fakeCtx>;
 		cwd: string;
 	}) => Promise<void>,
+	access?: AccessConfig,
 ): Promise<void> {
-	const fx = await fixture();
+	const fx = await fixture(undefined, undefined, access ? { access } : {});
 	const cwd = await mkdtemp(join(tmpdir(), "pwu-cwd-"));
 	await writeFile(join(fx.dir, "config.json"), "{}");
 	const previous = process.env.PI_TEAM_CONSOLE_DIR;
@@ -521,6 +522,37 @@ test("web model commands refresh before listing and retry only an unknown model 
 		await browser.waitFor(messageWith("Could not fully refresh the model catalog; results may be cached.\nNo models match `absent`."));
 		assert.equal(fake.sent.length, 0);
 	});
+});
+
+test("restricted slash switches authorize the resolved ref and filter model listings", async () => {
+	const access = parseAccess({ users: { arnab: { modelSwitch: ["anthropic/opus*"] } } }, ["arnab", "johnny"]);
+	await withExtension(async ({ browser, fake, ctx }) => {
+		ctx.model = { provider: "example", id: "current" };
+		ctx.modelRegistry.getAvailable = () => [
+			{ provider: "anthropic", id: "sonnet", name: "Sonnet" },
+			{ provider: "anthropic", id: "opus", name: "Sonnet-inspired Opus" },
+			{ provider: "example", id: "blocked", name: "Blocked" },
+		];
+		const command = async (text: string) => {
+			const next = browser.next((m) => m.type === "message" && m.message.role === "note");
+			browser.send({ type: "send", agentKey: KEY, text, modelSwitch: ["example/*"] }); // Browser cannot supply policy.
+			const result = await next;
+			assert.equal(result.type, "message");
+			return result.message.text;
+		};
+		assert.equal(await command("/model"), "Model: example/current");
+		assert.equal(await command("/model list"), "• anthropic/opus (Sonnet-inspired Opus)");
+		assert.match(await command("/model sonnet"), /not allowed for your account/, "do not resolve an exact disallowed ID to an allowed fuzzy match");
+		assert.match(await command("  /MoDeL\u00a0blocked"), /not allowed for your account/);
+		assert.deepEqual(fake.modelCalls, []);
+		assert.equal(await command("/model opus"), "✅ Model set to anthropic/opus for this session.");
+		assert.deepEqual(fake.modelCalls, ["anthropic/opus"]);
+		assert.match(await command("/thinking high"), /Thinking level set to high/);
+		assert.equal(fake.sent.length, 0, "commands did not become prompts");
+		browser.send({ type: "send", agentKey: KEY, text: "/model/config.json is a path" });
+		await fake.waitSent(1);
+		assert.match(fake.sent[0]?.text ?? "", /\/model\/config\.json/);
+	}, access);
 });
 
 test("a model switch does not interrupt a turn started during the refresh", { timeout: 5000 }, async () => {
