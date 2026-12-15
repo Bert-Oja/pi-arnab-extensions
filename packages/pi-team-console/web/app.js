@@ -4,7 +4,7 @@ import { esc, dur } from "./render.js";
 import { initSidebar, renderSidebar } from "./sidebar.js";
 import { catchUp, initFeed, onAroundWindow, onJumpFailed, onLiveMessage, onNewerPage, renderFeed, resetRead } from "./feed.js";
 import { initBoard, renderBoard, renderTabs, switchView } from "./board.js";
-import { initComposer, renderComposer } from "./composer.js";
+import { checkComposerSends, composerConnection, composerUser, initComposer, receiveSendResult, renderComposer } from "./composer.js";
 import { initViewport } from "./viewport.js";
 import { initReading } from "./reading.js";
 import { initPush, syncPush, pushOffForSignOut, renderPushPrefs } from "./push.js";
@@ -166,11 +166,16 @@ function resetSessionControls() {
 function handle(m) {
 	switch (m.type) {
 		case "hello":
+			composerUser(m.user.id);
 			store.user = m.user;
 			for (const [id, name] of Object.entries(m.users ?? {})) store.users.set(id, name);
 			store.userCount = Object.keys(m.users ?? {}).length;
 			modelPicker.favorites(m.modelFavorites);
+			composerConnection(m.sendClock);
 			renderUser();
+			break;
+		case "sendResult":
+			receiveSendResult(m);
 			break;
 		case "modelFavorites":
 			modelPicker.favorites(m.favorites);
@@ -194,6 +199,7 @@ function handle(m) {
 			const before = agentLabel(selectedAgent());
 			store.agents = m.agents;
 			store.teams = m.teams ?? [];
+			checkComposerSends();
 			sessionControls.setSnapshot(m.sessionControls);
 			modelSocketReady = true;
 			modelPicker.pruneCache(m.agents);
@@ -318,6 +324,7 @@ function connect() {
 		resetSessionControls();
 		renderStatus();
 		$("banner").hidden = false;
+		composerConnection(null);
 		// A failed upgrade is usually an expired session: check before retrying blindly.
 		const res = await fetch(appUrl("api/me")).catch(() => null);
 		if (!active || socket !== ws) return;
@@ -331,6 +338,7 @@ function connect() {
 
 let wired = false;
 function showApp(user) {
+	composerUser(user.id);
 	store.user = user;
 	$("login").hidden = true;
 	$("app").hidden = false;
@@ -355,8 +363,9 @@ function showLogin() {
 	modelSocketReady = false;
 	resetSessionControls();
 	modelPicker.reset();
-	Object.assign(store, { agents: [], teams: [], messages: [], marks: [], loaded: false, quote: null, openedKey: null });
+	Object.assign(store, { agents: [], teams: [], messages: [], marks: [], loaded: false, openedKey: null });
 	setMarks([]);
+	composerConnection(null);
 	$("banner").hidden = true;
 	$("app").hidden = true;
 	$("login").hidden = false;
@@ -384,6 +393,8 @@ async function login(e) {
 
 async function logout() {
 	active = false;
+	composerUser(null);
+	composerConnection(null);
 	modelSocketReady = false;
 	terminal.sync(null, null);
 	renderTabs();

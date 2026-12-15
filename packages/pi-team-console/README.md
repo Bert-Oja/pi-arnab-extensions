@@ -674,6 +674,20 @@ its model or thinking level is unavailable for the agent, it can’t be applied.
 View-only and offline agents don’t offer model switching. After upgrading the
 hub, reload each agent’s bridge once to enable the picker for that agent.
 
+## Sending a chat message
+
+Send keeps your draft and quote in the open tab until the hub confirms that the
+message was saved in chat. If the connection drops, the console checks for the
+saved message on reconnect. It does not send the draft automatically. If the
+hub did not find it, **Retry** reuses the same submission for up to 15 minutes,
+so a lost acknowledgement does not create a second message. Use **Unlock draft**
+to edit or start over; check the chat first if the original outcome is unclear.
+Drafts do not survive a page reload or closing the tab.
+
+Saved in chat does not mean Pi received or ran the message. A hub or bridge
+failure between saving and forwarding can leave a saved message that Pi never
+saw. Retry will not forward a message the hub already saved.
+
 ## Slash commands in the web chat
 
 Handled by the bridge and never sent to the model: `/model [list [filter]|<name>]`,

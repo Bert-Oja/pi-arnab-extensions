@@ -45,7 +45,7 @@ import { scrubSecrets } from "./scrub.ts";
 import { PushInputError, PushService } from "./push.ts";
 import type { PushCategory } from "./push.ts";
 import type { PushSender } from "./push.ts";
-import { HubStore, STALE_AGENT_TTL_MS, cardPreviewOf, isValidAgentKey, previewOf, replyExcerpt, type KnownAgent } from "./store.ts";
+import { HubStore, STALE_AGENT_TTL_MS, WEB_SEND_CLOCK_SKEW_MS, WEB_SEND_TTL_MS, cardPreviewOf, isValidAgentKey, previewOf, replyExcerpt, type KnownAgent } from "./store.ts";
 import type { RegistryAgent, RegistrySource } from "./registry.ts";
 import { launchSession, SessionLaunchError } from "./session-launcher.ts";
 import { parseTmuxHint } from "../tmux.ts";
@@ -283,6 +283,7 @@ export class Hub {
 	private bridgeKeys = new Map<WebSocket, string>();
 	private pendingHellos = new Map<WebSocket, string>();
 	private browserWork = new Set<Promise<void>>();
+	private readonly webSends = new Map<string, Promise<void>>();
 	private closingBridges = new Map<string, Promise<void>>();
 	private stopped = false;
 	private stats: StatsRunner;
@@ -1704,9 +1705,13 @@ export class Hub {
 		this.terminal.forget(browser);
 	}
 
+	private validBrowserSession(browser: BrowserConn): boolean {
+		return this.sessions.get(browser.sessionToken) === browser.user.id && Object.hasOwn(this.options.config.users, browser.user.id);
+	}
+
 	private browserAuthenticated(browser: BrowserConn): boolean {
 		if (browser.ws.readyState !== WebSocket.OPEN) return false;
-		if (this.sessions.get(browser.sessionToken) === browser.user.id && Object.hasOwn(this.options.config.users, browser.user.id)) return true;
+		if (this.validBrowserSession(browser)) return true;
 		this.signOutBrowser(browser);
 		return false;
 	}
@@ -1715,7 +1720,7 @@ export class Hub {
 		const browser: BrowserConn = { ws, user, sessionToken, alive: true, sessionRequests: new Set() };
 		this.browsers.add(browser);
 		const users = Object.fromEntries(Object.entries(this.options.config.users).map(([id, entry]) => [id, entry.displayName]));
-		this.send(ws, { type: "hello", user, protocol: PROTOCOL_VERSION, users, modelFavorites: this.store.modelFavorites(user.id) });
+		this.send(ws, { type: "hello", user, protocol: PROTOCOL_VERSION, users, modelFavorites: this.store.modelFavorites(user.id), sendClock: Date.now() });
 		void this.agentsMessage(user.id).then((message) => this.send(ws, message));
 		if (this.stats.configured) {
 			this.send(ws, { type: "stats", sources: this.stats.snapshot() });
@@ -1750,6 +1755,104 @@ export class Hub {
 	private broadcastStats(): void {
 		const message: HubToBrowser = { type: "stats", sources: this.stats.snapshot() };
 		for (const browser of this.browsers) this.send(browser.ws, message);
+	}
+
+	private async queueBrowserSend(browser: BrowserConn, message: Extract<BrowserToHub, { type: "send" | "sendStatus" }>): Promise<void> {
+		const { agentKey: key, requestId } = message;
+		if (!isValidAgentKey(key)) return;
+		const token = typeof requestId === "string" ? /^(\d{13})-[a-f0-9]{32}$/.exec(requestId) : null;
+		if (!token) {
+			if (requestId === undefined && message.type === "send") await this.handleBrowserSend(browser, message, 0);
+			return;
+		}
+		const issued = Number(token[1]);
+		// UUIDv8 keeps the submission time for trimming and binds the other bits to
+		// the authenticated author, agent and random submission token.
+		const time = issued.toString(16).padStart(12, "0");
+		const hash = createHash("sha256").update(JSON.stringify([browser.user.id, key, requestId])).digest("hex");
+		const id = `${time.slice(0, 8)}-${time.slice(8)}-8${hash.slice(0, 3)}-8${hash.slice(3, 6)}-${hash.slice(6, 18)}`;
+		const queued = this.webSends.get(id);
+		if (message.type === "sendStatus") {
+			if (this.canChat(browser.user.id, key)) await queued;
+			return this.handleBrowserSend(browser, message, issued, id);
+		}
+		const work = Promise.resolve(queued).then(() => this.handleBrowserSend(browser, message, issued, id));
+		this.webSends.set(id, work);
+		try {
+			await work;
+		} finally {
+			if (this.webSends.get(id) === work) this.webSends.delete(id);
+		}
+	}
+
+	private async handleBrowserSend(browser: BrowserConn, message: Extract<BrowserToHub, { type: "send" | "sendStatus" }>, issued: number, id?: string): Promise<void> {
+		const { agentKey: key, requestId } = message;
+		const user = browser.user;
+		const withinWindow = () => !id || (issued <= Date.now() + WEB_SEND_CLOCK_SKEW_MS && Date.now() - issued < WEB_SEND_TTL_MS);
+		// A network disconnect does not revoke an admitted send. Logout or an ACL change does.
+		const readable = () => this.validBrowserSession(browser) && this.canChat(user.id, key);
+		const respond = (status: "saved" | "missing" | "rejected" | "unknown", error?: string, notForwarded?: boolean) => {
+			if (!this.browserAuthenticated(browser)) return;
+			if (requestId) this.send(browser.ws, { type: "sendResult", agentKey: key, requestId, status, ...(error ? { error } : {}), ...(notForwarded ? { notForwarded: true } : {}) });
+			else if (error) this.send(browser.ws, { type: "error", message: error });
+		};
+		if (!readable()) return respond("unknown", this.canSee(user.id, key) ? "You can view this agent but not message it." : "Unknown agent");
+		try {
+			const status = id && await this.store.webSendStatus(key, id, issued);
+			if (!readable()) return;
+			if (status === "saved") return respond("saved");
+			if (status === "expired" || !withinWindow()) return respond("unknown", "The retry window expired. Check the chat before sending a new message.");
+			if (message.type === "sendStatus") return respond("missing");
+			const text = typeof message.text === "string" ? message.text.trim() : "";
+			if (!text) return respond("rejected", "Message is empty.");
+			if (text.length > MAX_TEXT_CHARS) return respond("rejected", `Message too long (max ${MAX_TEXT_CHARS} characters)`);
+			const live = this.activeAgent(key);
+			if (!live) return respond("missing", "This agent is not connected to the web UI.");
+			const allowed = () => readable() && this.activeAgent(key) === live && live.ws.readyState === WebSocket.OPEN && !this.sessionClosing(key);
+			if (!allowed()) return respond("missing", "This session is closing.");
+			// Don't accept a session close in the middle of persisting and forwarding this prompt.
+			this.sendingPrompts.set(key, (this.sendingPrompts.get(key) ?? 0) + 1);
+			try {
+				let replyTo: ChatMessage["replyTo"];
+				if (typeof message.replyToMessageId === "string") {
+					const target = await this.store.getMessage(key, message.replyToMessageId);
+					if (target && allowed()) {
+						const mark = this.store.marksFor(key, user.id).find((m) => m.messageId === target.id && m.state === "set" && m.kind !== "bookmark");
+						replyTo = { messageId: target.id, title: mark?.title ? excerpt(mark.title) : replyExcerpt(target.text) };
+					}
+				}
+				if (!allowed()) return respond("unknown", "Delivery not confirmed; the session changed.");
+				const author: MessageAuthor = { id: user.id, name: user.displayName, origin: "web" };
+				const input = { role: "user" as const, text, author, ...(replyTo ? { replyTo } : {}) };
+				const stored = id
+					? await this.store.appendWebMessageOnce(key, id, input, () => allowed() && withinWindow(), issued)
+					: await this.store.appendMessage(key, input);
+				if (stored === "saved") {
+					if (readable()) respond("saved");
+					return;
+				}
+				if (stored === "expired") return respond("unknown", "The retry window expired. Check the chat before sending a new message.");
+				if (!stored) return respond("unknown", "Delivery not confirmed; the session or retry window changed.");
+				this.broadcastToViewers(key, () => ({ type: "message", agentKey: key, message: stored }));
+				this.scheduleAgents();
+				if (!allowed()) {
+					if (readable()) respond("saved", undefined, true);
+					return;
+				}
+				this.send(live.ws, { type: "prompt", messageId: stored.id, author, text, ...(replyTo ? { replyTo: { title: replyTo.title } } : {}) });
+				// Only the first submission answers a review, and only after saving and forwarding it.
+				if (replyTo && !message.keepMark && this.store.answerFlags(key, replyTo.messageId, user.id).length > 0) this.broadcastMarks(key);
+				respond("saved");
+			} finally {
+				const count = this.sendingPrompts.get(key) ?? 1;
+				if (count === 1) this.sendingPrompts.delete(key);
+				else this.sendingPrompts.set(key, count - 1);
+			}
+		} catch (error) {
+			if (!id) throw error;
+			console.error("[pi-team-console] could not confirm web send:", error);
+			respond("unknown", "Delivery not confirmed. Check again before retrying.");
+		}
 	}
 
 	private async onBrowserMessage(browser: BrowserConn, raw: unknown): Promise<void> {
@@ -1827,50 +1930,10 @@ export class Hub {
 				this.send(browser.ws, { type: "history", agentKey: key, messages: window.messages, marks: this.store.marksFor(key, user.id), hasMore: window.hasMore, hasNewer: window.hasNewer, around: message.messageId });
 				return;
 			}
-			case "send": {
-				const key = keyOf(message.agentKey);
-				const text = typeof message.text === "string" ? message.text.trim() : "";
-				if (!key || !text) return;
-				if (!this.canSee(user.id, key)) return fail("Unknown agent");
-				if (!this.canChat(user.id, key)) return fail("You can view this agent but not message it.");
-				if (text.length > MAX_TEXT_CHARS) return fail(`Message too long (max ${MAX_TEXT_CHARS} characters)`);
-				const live = this.activeAgent(key);
-				if (!live) return fail("This agent is not connected to the web UI");
-				const allowed = () => this.browserAuthenticated(browser) && this.canChat(user.id, key) && this.activeAgent(key) === live && !this.sessionClosing(key);
-				if (!allowed()) return fail("This session is closing.");
-				// Reserve delivery before the first await. Don't accept a close in
-				// the middle of persisting and forwarding this prompt.
-				this.sendingPrompts.set(key, (this.sendingPrompts.get(key) ?? 0) + 1);
-				try {
-					let replyTo: ChatMessage["replyTo"];
-					if (typeof message.replyToMessageId === "string") {
-						const target = await this.store.getMessage(key, message.replyToMessageId);
-						if (!allowed()) return;
-						if (target) {
-							const mark = this.store.marksFor(key, user.id).find((m) => m.messageId === target.id && m.state === "set" && m.kind !== "bookmark");
-							replyTo = { messageId: target.id, title: mark?.title ? excerpt(mark.title) : replyExcerpt(target.text) };
-							// A reply answers the review for everyone; "Reviewed" is the personal dismissal.
-							if (!message.keepMark && this.store.answerFlags(key, target.id, user.id).length > 0) this.broadcastMarks(key);
-						}
-					}
-					if (!allowed()) return;
-					const author: MessageAuthor = { id: user.id, name: user.displayName, origin: "web" };
-					const stored = await this.appendAndBroadcast(key, { role: "user", text, author, ...(replyTo ? { replyTo } : {}) });
-					if (!allowed()) return;
-					this.send(live.ws, {
-						type: "prompt",
-						messageId: stored.id,
-						author,
-						text,
-						...(replyTo ? { replyTo: { title: replyTo.title } } : {}),
-					});
-				} finally {
-					const count = this.sendingPrompts.get(key) ?? 1;
-					if (count === 1) this.sendingPrompts.delete(key);
-					else this.sendingPrompts.set(key, count - 1);
-				}
+			case "send":
+			case "sendStatus":
+				await this.queueBrowserSend(browser, message);
 				return;
-			}
 			case "mark": {
 				const key = keyOf(message.agentKey);
 				if (!key || typeof message.messageId !== "string") return;

@@ -367,6 +367,7 @@ function firstWords(m) {
 }
 
 export function startQuote(messageId) {
+	if ($("input").readOnly) return toast("Finish or unlock the pending draft before changing its quote.");
 	const m = store.messages.find((x) => x.id === messageId);
 	if (!m) return;
 	const marks = store.markIndex.get(messageId) ?? {};

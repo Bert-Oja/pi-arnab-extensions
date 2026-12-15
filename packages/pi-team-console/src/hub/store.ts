@@ -32,6 +32,9 @@ const LAST_SEEN_PERSIST_MS = 60 * 60 * 1000;
 const PREVIEW_CHARS = 160;
 /** Board cards show the start of the message as markdown, so line breaks are kept and the limit is higher. */
 const CARD_PREVIEW_CHARS = 500;
+/** A web send can be retried for 15 minutes. Allow two minutes of client clock skew. */
+export const WEB_SEND_TTL_MS = 15 * 60_000;
+export const WEB_SEND_CLOCK_SKEW_MS = 2 * 60_000;
 
 export function isValidAgentKey(key: unknown): key is string {
 	return typeof key === "string" && AGENT_KEY.test(key);
@@ -135,6 +138,9 @@ export class HubStore {
 	private maxMessages: number;
 	private state: PersistedState = emptyState();
 	private histories = new Map<string, ChatMessage[]>();
+	// Body-free receipts for recently accepted sends that have left the chat window.
+	private trimmedSends = new Map<string, Map<string, number>>();
+	private sendCutoffs = new Map<string, number>();
 	private chains = new Map<string, Promise<void>>();
 	private saveTimer: NodeJS.Timeout | undefined;
 	private dirty = false;
@@ -195,13 +201,17 @@ export class HubStore {
 		const cached = this.histories.get(key);
 		if (cached) return cached;
 		const messages: ChatMessage[] = [];
+		const receipts = new Map<string, number>();
+		let cutoff = 0;
 		try {
 			const text = await readFile(this.historyFile(key), "utf8");
 			for (const line of text.split("\n")) {
 				if (!line.trim()) continue;
 				try {
-					const parsed = JSON.parse(line) as ChatMessage & { patch?: unknown };
+					const parsed = JSON.parse(line) as ChatMessage & { patch?: unknown; receipt?: unknown; expiresAt?: unknown; sendCutoff?: unknown };
 					if (typeof parsed?.id === "string" && typeof parsed.seq === "number") messages.push(parsed);
+					else if (typeof parsed?.receipt === "string" && typeof parsed.expiresAt === "number") receipts.set(parsed.receipt, parsed.expiresAt);
+					else if (typeof parsed?.sendCutoff === "number") cutoff = Math.max(cutoff, parsed.sendCutoff);
 					else if (typeof parsed?.patch === "string" && parsed.tool) {
 						// A tool call finished after its chip was written: apply the update. A chip trimmed away is ignored.
 						for (let i = messages.length - 1; i >= 0; i--) {
@@ -221,6 +231,8 @@ export class HubStore {
 		const raced = this.histories.get(key);
 		if (raced) return raced;
 		this.histories.set(key, messages);
+		this.trimmedSends.set(key, receipts);
+		this.sendCutoffs.set(key, cutoff);
 		return messages;
 	}
 
@@ -229,9 +241,31 @@ export class HubStore {
 	}
 
 	async appendMessage(key: string, input: NewMessage): Promise<ChatMessage> {
-		const messages = await this.history(key);
+		return this.serialize(`history:${key}`, async () => this.writeMessage(key, await this.history(key), input, randomUUID()));
+	}
+
+	private webSendState(key: string, messages: ChatMessage[], id: string, issued: number): "saved" | "expired" | "missing" {
+		if (this.trimmedSends.get(key)?.has(id) || messages.some((message) => message.id === id)) return "saved";
+		return issued <= (this.sendCutoffs.get(key) ?? 0) ? "expired" : "missing";
+	}
+
+	async webSendStatus(key: string, id: string, issued: number): Promise<"saved" | "expired" | "missing"> {
+		return this.serialize(`history:${key}`, async () => this.webSendState(key, await this.history(key), id, issued));
+	}
+
+	async appendWebMessageOnce(key: string, id: string, input: NewMessage, allowed: () => boolean, issued: number): Promise<ChatMessage | "saved" | "expired" | undefined> {
+		return this.serialize(`history:${key}`, async () => {
+			const messages = await this.history(key);
+			const status = this.webSendState(key, messages, id, issued);
+			if (status !== "missing") return status;
+			if (!allowed()) return undefined;
+			return this.writeMessage(key, messages, input, id);
+		});
+	}
+
+	private async writeMessage(key: string, messages: ChatMessage[], input: NewMessage, id: string): Promise<ChatMessage> {
 		const message: ChatMessage = {
-			id: randomUUID(),
+			id,
 			seq: (messages[messages.length - 1]?.seq ?? 0) + 1,
 			ts: input.ts ?? new Date().toISOString(),
 			role: input.role,
@@ -242,36 +276,48 @@ export class HubStore {
 			...(input.tool ? { tool: input.tool } : {}),
 			...(input.body ? { body: input.body } : {}),
 		};
-		messages.push(message);
 		const file = this.historyFile(key);
-		// Decide on trimming and capture the file contents synchronously, so each queued
-		// write reflects exactly the state right after this message (later messages are
-		// pushed to memory before their own queued writes run).
-		let snapshot: string | undefined;
-		let droppedImages: string[] = [];
-		if (historyWeight(messages) > Math.ceil(this.maxMessages * 1.25)) {
-			// Drop from the front until the remaining history fits the budget.
-			let keepFrom = 0;
-			let weight = historyWeight(messages);
-			while (keepFrom < messages.length - 1 && weight > this.maxMessages) weight -= messageWeight(messages[keepFrom++] as ChatMessage);
-			const dropped = messages.splice(0, keepFrom);
-			droppedImages = dropped.flatMap((m) => (m.image ? [m.image.id] : []));
-			snapshot = `${messages.map((m) => JSON.stringify(m)).join("\n")}\n`;
-		}
-		const line = `${JSON.stringify(message)}\n`;
-		await this.serialize(`history:${key}`, async () => {
+		try {
 			await mkdir(this.paths.history, { recursive: true, mode: 0o700 });
-			if (snapshot === undefined) {
-				await appendFile(file, line, { mode: 0o600 });
-				return;
+			let weight = historyWeight(messages) + messageWeight(message);
+			if (weight <= Math.ceil(this.maxMessages * 1.25)) {
+				// The leading newline separates a previous torn JSONL record after a crash.
+				await appendFile(file, `\n${JSON.stringify(message)}\n`, { mode: 0o600 });
+				messages.push(message);
+				return message;
 			}
+			let keepFrom = 0;
+			while (keepFrom < messages.length && weight > this.maxMessages) weight -= messageWeight(messages[keepFrom++] as ChatMessage);
+			const kept = [...messages.slice(keepFrom), message];
+			const dropped = messages.slice(0, keepFrom);
+			const now = Date.now();
+			// If a compacted receipt is gone and the clock moves back later, an old ID
+			// must not become a new submission. Persist the cutoff with the same rename.
+			const cutoff = Math.max(this.sendCutoffs.get(key) ?? 0, now - WEB_SEND_TTL_MS);
+			const receipts = new Map([...(this.trimmedSends.get(key) ?? [])].filter(([, expiresAt]) => expiresAt > now));
+			for (const old of dropped) {
+				// The correlated UUIDv8 encodes the original issuance time, not the write time.
+				if (old.role !== "user" || old.author?.origin !== "web" || old.id[14] !== "8") continue;
+				const expiresAt = Number.parseInt(old.id.slice(0, 13).replace("-", ""), 16) + WEB_SEND_TTL_MS;
+				if (expiresAt > now) receipts.set(old.id, expiresAt);
+			}
+			const snapshot = [JSON.stringify({ sendCutoff: cutoff }), ...kept.map((m) => JSON.stringify(m)), ...[...receipts].map(([receipt, expiresAt]) => JSON.stringify({ receipt, expiresAt }))].join("\n");
 			const temp = `${file}.${process.pid}.tmp`;
-			await writeFile(temp, snapshot, { mode: 0o600 });
+			await writeFile(temp, `${snapshot}\n`, { mode: 0o600 });
 			await rename(temp, file);
-			// Images of messages that just left the history would otherwise stay on disk forever.
-			for (const id of droppedImages) await this.deleteImage(id);
-		});
-		return message;
+			this.histories.set(key, kept);
+			this.trimmedSends.set(key, receipts);
+			this.sendCutoffs.set(key, cutoff);
+			// Cleanup must not turn a committed append into a failed send.
+			for (const old of dropped) if (old.image) await this.deleteImage(old.image.id).catch(() => console.error("[pi-team-console] could not delete a trimmed image"));
+			return message;
+		} catch (error) {
+			// Re-read the log before retrying an I/O error with an ambiguous write outcome.
+			this.histories.delete(key);
+			this.trimmedSends.delete(key);
+			this.sendCutoffs.delete(key);
+			throw error;
+		}
 	}
 
 	/**
@@ -279,24 +325,21 @@ export class HubStore {
 	 * records the change as one appended line, and returns the updated message, or undefined when there is nothing to update.
 	 */
 	async patchTool(key: string, callId: string, changeOrFn: Partial<ToolInfo> | ((tool: ToolInfo) => Partial<ToolInfo>), onlyIf?: (tool: ToolInfo) => boolean): Promise<ChatMessage | undefined> {
-		const messages = await this.history(key);
-		let target: ChatMessage | undefined;
-		for (let i = messages.length - 1; i >= 0 && i >= messages.length - 1000; i--) {
-			const candidate = messages[i] as ChatMessage;
-			if (candidate.tool?.callId === callId) {
-				target = candidate;
-				break;
+		return this.serialize(`history:${key}`, async () => {
+			const messages = await this.history(key);
+			let target: ChatMessage | undefined;
+			for (let i = messages.length - 1; i >= 0 && i >= messages.length - 1000; i--) {
+				const candidate = messages[i];
+				if (candidate?.tool?.callId === callId) { target = candidate; break; }
 			}
-		}
-		if (!target?.tool || (onlyIf && !onlyIf(target.tool))) return undefined;
-		const change = typeof changeOrFn === "function" ? changeOrFn(target.tool) : changeOrFn;
-		target.tool = { ...target.tool, ...change };
-		const line = `${JSON.stringify({ patch: target.id, tool: change })}\n`;
-		await this.serialize(`history:${key}`, async () => {
+			if (!target?.tool || (onlyIf && !onlyIf(target.tool))) return undefined;
+			const change = typeof changeOrFn === "function" ? changeOrFn(target.tool) : changeOrFn;
+			const line = `\n${JSON.stringify({ patch: target.id, tool: change })}\n`;
 			await mkdir(this.paths.history, { recursive: true, mode: 0o700 });
 			await appendFile(this.historyFile(key), line, { mode: 0o600 });
+			target.tool = { ...target.tool, ...change };
+			return target;
 		});
-		return target;
 	}
 
 	/** Tool calls still marked running among the newest messages (used when an agent stops or disconnects). */
@@ -688,14 +731,15 @@ export class HubStore {
 
 	/** Deletes everything stored for an agent: history, images, marks, alias, pins, mutes and read positions. */
 	async pruneAgent(key: string): Promise<void> {
-		const messages = await this.history(key);
-		const images = messages.flatMap((m) => (m.image ? [m.image.id] : []));
 		await this.serialize(`history:${key}`, async () => {
+			const messages = await this.history(key);
 			// Keep the history as a retryable record of owned image ids until those are gone.
-			for (const id of images) await this.deleteImage(id);
+			for (const message of messages) if (message.image) await this.deleteImage(message.image.id);
 			await rm(this.historyFile(key), { force: true });
+			this.histories.delete(key);
+			this.trimmedSends.delete(key);
+			this.sendCutoffs.delete(key);
 		});
-		this.histories.delete(key);
 		delete this.state.agents[key];
 		delete this.state.aliases[key];
 		this.state.marks = this.state.marks.filter((mark) => mark.agentKey !== key);

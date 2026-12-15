@@ -425,7 +425,7 @@ export type HubToBrowser =
 	| TerminalUpdate
 	| (ModelReply & { agentKey: string })
 	| { type: "modelFavorites"; favorites: ModelPreset[] }
-	| { type: "hello"; user: UserInfo; protocol: number; /** Display names of every user, keyed by id, to label marks set by others. */ users?: Record<string, string>; modelFavorites?: ModelPreset[] }
+	| { type: "hello"; user: UserInfo; protocol: number; /** Display names of every user, keyed by id, to label marks set by others. */ users?: Record<string, string>; modelFavorites?: ModelPreset[]; sendClock?: number }
 	| { type: "agents"; agents: AgentSummary[]; teams: string[]; sessionControls?: { profiles: Array<{ id: string; label: string }> } }
 	| { type: "sessionControlResult"; requestId: string; action: "start" | "close"; ok: boolean; agentKey?: string; error?: string }
 	| { type: "stats"; sources: StatSource[] }
@@ -447,6 +447,7 @@ export type HubToBrowser =
 			around?: string;
 	  }
 	| { type: "message"; agentKey: string; message: ChatMessage }
+	| { type: "sendResult"; agentKey: string; requestId: string; status: "saved" | "missing" | "rejected" | "unknown"; error?: string; notForwarded?: true }
 	| { type: "marks"; agentKey: string; marks: Mark[] }
 	| { type: "error"; message: string };
 
@@ -463,10 +464,13 @@ export type BrowserToHub =
 	| { type: "newer"; agentKey: string; afterSeq: number }
 	/** A window of the history around one message, for jumping to a message that is not loaded. */
 	| { type: "around"; agentKey: string; messageId: string }
+	| { type: "sendStatus"; agentKey: string; requestId: string }
 	| {
 			type: "send";
 			agentKey: string;
 			text: string;
+			/** New clients use a timestamp plus a random ID, unchanged on retry. */
+			requestId?: string;
 			/** Message being replied to; its flag is cleared unless `keepMark`. */
 			replyToMessageId?: string;
 			keepMark?: boolean;

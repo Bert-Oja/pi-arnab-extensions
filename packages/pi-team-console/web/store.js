@@ -51,8 +51,12 @@ export function setSocket(s) {
 }
 export function send(msg) {
 	if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-	socket.send(JSON.stringify(msg));
-	return true;
+	try {
+		socket.send(JSON.stringify(msg));
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 export const selectedAgent = () => store.agents.find((a) => a.key === store.selected);
