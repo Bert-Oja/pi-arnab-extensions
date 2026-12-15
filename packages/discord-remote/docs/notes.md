@@ -4,15 +4,12 @@ How to get a Discord channel driving a pi session again: from scratch, or
 after things break. These notes complement the README's "Fork additions"
 section with day-to-day operations and diagnosis.
 
-## Typical layout on a machine running this fork
+## Where things live
 
-| Piece | Location |
-|---|---|
-| The fork (extension source) | `~/git/pi-discord-remote` |
-| Loaded via symlink | `~/.pi/agent/extensions/pi-discord-remote` → the fork |
-| Bot config (token, server, allow-list, fork flags) | `~/.pi/agent/pi-discord-remote/config.json` |
-| Bot itself | Discord Developer Portal (account-level, survives anything) |
-| Discord server + bot invite | one-time — the bot is a member |
+If the extension is not installed, start with the
+[monorepo installation guide](../../../docs/installation.md#discord-remote).
+Configure the bot once per Discord server; see [Bot setup](../README.md#bot-setup).
+The local bot configuration lives in `~/.pi/agent/pi-discord-remote/config.json`.
 
 **Reconnect after, say, a reboot** — nothing to prep:
 
@@ -30,15 +27,15 @@ a turn in this session. `/discord stop` tears the channel down.
 
 ## If it's broken, diagnose in this order
 
-1. **Is the extension loaded?** In pi, is `/discord` in the command
-   list? If not: check the symlink exists
-   (`ls -la ~/.pi/agent/extensions/`), and if pi was updated, reload settings
-   with `/reload` or restart pi.
-2. **Config sane?** `cat ~/.pi/agent/pi-discord-remote/config.json` — needs
-   `token`, `guildId`, and your numeric user ID in `allowedUserIds`.
-   Run the diagnostic: `node ~/git/pi-discord-remote/test-connect.mjs` —
-   it says exactly which of token / intents / guild / permissions is wrong
-   (it never prints the token).
+1. **Is the extension loaded?** In Pi, is `/discord` in the command list?
+   If not, check that the extension path in your launch command or settings
+   matches the [install guide](../../../docs/installation.md#discord-remote)
+   and start a new Pi session to verify it.
+2. **Is the bot configured?** Check the token and server ID privately with
+   `/discord open-config`; do not paste the file into a chat or issue.
+   Check the numeric user IDs in `allowedUserIds` if you use an allow-list.
+   Run the [connection diagnostic](../README.md#connection-diagnostic) to check
+   gateway login, intents, and whether the server is visible to the bot.
 3. **Classic failures and fixes:**
    - `Used disallowed intents` → Developer Portal → your app → **Bot** page →
      **Privileged Gateway Intents** → enable **Message Content Intent** →
@@ -66,16 +63,11 @@ a turn in this session. `/discord stop` tears the channel down.
 
 ## Editing the fork
 
-```bash
-cd ~/git/pi-discord-remote
-# edit extensions/*.ts, then:
-npm run build
-# then FULL pi restart (/reload does NOT pick up rebuilds — module stays cached):
-# exit pi, relaunch, /discord start
-```
-
-Update the `~/.pi/agent/extensions/pi-discord-remote` symlink if the clone
-ever moves. Commit early; push when you want the work backed up remotely.
+Edit `packages/discord-remote/extensions/` and rebuild as described in the
+[install guide](../../../docs/installation.md#discord-remote). Verify a new
+interactive session before restarting any existing Discord-connected session.
+If you move the checkout, update the absolute extension path in your Pi
+settings or launch command.
 
 ## Fork feature flags (all opt-in, default off)
 

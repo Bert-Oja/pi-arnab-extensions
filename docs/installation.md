@@ -42,20 +42,30 @@ messaging in detail.
 
 ## Add an interface if you need one
 
-- **[Team Console](../packages/pi-team-console/README.md#setup)** has a local hub
-  and a Pi bridge. Run `npm install` in the checkout, initialize and start the
-  hub, and load `packages/pi-team-console/src/bridge/index.ts` in the Pi sessions
-  you want to connect. You can try it for one run with `pi -e` or add its absolute
-  path to `extensions` in Pi settings. Check with `/web status`. The hub and
-  the agent bridges run on the same host under the same OS account. Read the
-  console's access and public-serving guidance before enabling remote access.
-- **[Discord Remote](../packages/discord-remote/README.md#installing-this-fork)**
-  is the alternative for chat and steering through Discord. In this checkout,
-  run `npm install && npm run build`, then load the absolute path to
-  `packages/discord-remote/dist/index.js` with `pi -e` or via
-  `extensions` in Pi settings. Configure Discord as described in the package
-  README. The npm package named `pi-discord-remote` is not this build.
-
 A `git:` install leaves the checkout at the location Pi reports. Use that
-checkout for the optional setup above, or use a separate explicit clone. Neither
+checkout for the optional setup below, or use a separate explicit clone. Neither
 interface loads by default, and `team_*` is available without either one.
+
+### Team Console
+
+The [Team Console setup guide](../packages/pi-team-console/README.md#setup)
+walks through starting the hub, loading the Pi bridge, and checking the connection
+with `/web status`. The hub and bridges run on the same host under the same OS
+account. Read the Console's access and public-serving guidance before enabling
+remote access.
+
+### Discord Remote
+
+From the monorepo root, install the workspace dependencies and build Discord Remote:
+
+```bash
+npm install
+npm run build
+```
+
+Load `packages/discord-remote/dist/index.js` by absolute path: pass it to
+`pi -e` for one invocation or add it to `extensions` in `~/.pi/agent/settings.json`
+for future sessions. Start Pi from the project directory where you want to work.
+Then follow [Bot setup](../packages/discord-remote/README.md#bot-setup) to
+configure the bot and connect. The npm package named `pi-discord-remote` is the
+upstream project, not this workspace build.

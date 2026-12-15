@@ -11,33 +11,18 @@
 
 Each time you run `/discord start`, the extension automatically creates a **new Discord text channel** named after your current project + date (e.g. `kaleidoscope-may09`). Messages sent in that channel are injected into Pi as user prompts; Pi's responses are posted back. When you stop, the channel is deleted — keeping your server clean within Discord's channel limit.
 
+## Install
+
+Use the [monorepo installation guide](../../docs/installation.md#discord-remote)
+to build and load this version in Pi. Then follow [Bot setup](#bot-setup).
+
 ## Fork additions
 
 Everything in this section is **not in upstream** — it exists only in this fork.
 
-### Installing this fork
+### Reload continuity
 
-The upstream `pi install npm:pi-discord-remote` command installs the *npm*
-package, not this fork. To run this fork's code:
-
-```bash
-# 1. clone and build
-git clone https://github.com/hirak99/pi-discord-remote ~/git/pi-discord-remote
-cd ~/git/pi-discord-remote
-npm install && npm run build
-
-# 2. load it via pi's auto-discovered extensions dir (symlink keeps the
-#    clone as the single source of truth)
-mkdir -p ~/.pi/agent/extensions
-ln -sfn ~/git/pi-discord-remote ~/.pi/agent/extensions/pi-discord-remote
-
-# 3. configure and connect
-#    edit ~/.pi/agent/pi-discord-remote/config.json (token, guildId, allowedUserIds)
-#    in pi:
-/discord start
-```
-
-Note: pi's `/reload` loads fresh extension modules. This package preserves an
+Pi's `/reload` loads fresh extension modules. This package preserves an
 existing Discord client through a same-session global bridge; a full Pi restart
 creates a new client. Stable gateway and EventBus listeners buffer events while
 their old consumers are detached, then fresh consumers drain them in order.
@@ -323,18 +308,12 @@ session per project.
 
 ### Connection diagnostic
 
-`test-connect.mjs` (repo root) attempts the same gateway login the extension
-performs and reports exactly which of token / intents / guild / permissions
-is failing — without printing the token:
+From the monorepo root, run the diagnostic to check gateway login, privileged
+intents, and whether the bot can see the configured server. It reads the bot
+config without printing the token; it does not test channel permissions.
 
 ```bash
-node test-connect.mjs
-```
-
-## Install
-
-```bash
-pi install npm:pi-discord-remote
+node packages/discord-remote/test-connect.mjs
 ```
 
 ## Bot setup
@@ -348,6 +327,9 @@ pi install npm:pi-discord-remote
    - **Manage Channels** ← required for auto-create/delete
    - **Manage Roles** ← required for static-channel lock/unlock (editing
      channel permission overwrites is gated on this, not Manage Channels)
+4. In Pi, run `/discord setup` to configure the bot, then `/discord start` to
+   connect. If the bot should only accept prompts from specific people, set
+   `allowedUserIds` before connecting.
 
 ## Usage
 
