@@ -1,6 +1,8 @@
 # pi-arnab-extensions
 
-Run a team of [Pi](https://pi.dev/) agents with standing responsibilities. Give a lead a goal, let it coordinate with other agents, and step in when someone needs a decision. A message can steer an agent that is already working or start a turn in one that is idle. Messages and replies are stored locally so coordination doesn't depend on a terminal or browser staying open.
+**Run a team of [Pi](https://pi.dev/) agents without micromanaging them.**
+
+Give an agent a standing role as team lead and a goal to work toward. The lead works out who should do what, and you step in when the team needs a decision or gets blocked. A message can steer an agent that is already working or start a turn in one that is idle. Messages and replies are stored locally so coordination doesn’t depend on a terminal or browser staying open.
 
 ![Team Console with the agent roster, provider meters, inline tool calls, and a merge review](packages/pi-team-console/docs/desktop.webp)
 
