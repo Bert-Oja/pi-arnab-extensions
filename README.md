@@ -47,6 +47,8 @@ Follow the [first-agent recipe](recipes/getting-started/README.md) to add more a
 
 ## Development and licenses
 
+See the [contributing guidelines](CONTRIBUTING.md) for testing and opening a pull request.
+
 ```bash
 npm install
 npm run build
