@@ -6,7 +6,7 @@ import { modelLabel } from "./model-label.js";
 
 export const KINDS = {
 	jobs: { icon: "🖥️", one: "job", many: "jobs", count: "jobs", items: "jobItems" },
-	watches: { icon: "👀", one: "watcher", many: "watchers", count: "watches", items: "watchItems" },
+	watches: { icon: "👀", one: "watch", many: "watches", count: "watches", items: "watchItems" },
 	subagents: { icon: "🤖", one: "subagent", many: "subagents", count: "subagents", items: "subagentItems" },
 	// The count is the open tasks (pending or in progress); the list also holds the latest completed ones.
 	tasks: { icon: "☑️", one: "open task", many: "open tasks", count: "tasks", items: "taskItems" },
@@ -96,7 +96,8 @@ function listHtml(agent, kind, now) {
 		})
 		.join("");
 	const more = totalOf(agent, kind) - items.length;
-	const head = kind === "tasks" ? `Tasks (${agent.tasks} open · ${agent.tasksDone ?? 0} done)` : `Running ${many} (${agent[KINDS[kind].count]})`;
+	const activity = kind === "watches" ? "Active watches" : `Running ${many}`;
+	const head = kind === "tasks" ? `Tasks (${agent.tasks} open · ${agent.tasksDone ?? 0} done)` : `${activity} (${agent[KINDS[kind].count]})`;
 	return `<div class="rhead"><b>${icon} ${head}</b><button class="rclose" title="Close">✕</button></div><ul>${rows}</ul>${more > 0 ? `<div class="rmore">…and ${more} more</div>` : ""}`;
 }
 

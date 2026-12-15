@@ -9,7 +9,7 @@ see [Companion plugin compatibility](../../docs/plugin-compatibility.md).
 | Extension | What it gives you | Team Console | Needed? |
 | --- | --- | --- | --- |
 | **Agentic Team** (`packages/agentic-team`) | Named, persistent agents; durable messages between them (`team_send_message`, `team_reply`, `team_broadcast`) | message chips with recipient names | yes, for teams |
-| **Watch** (`packages/pi-watch`) | Durable watches: run a check, get notified, no tokens while idle | watchers pill and list | recommended |
+| **Watch** (`packages/pi-watch`) | Durable watches: run a check, get notified, no tokens while idle | watches pill and list | recommended |
 | **Background Jobs** (`packages/pi-background-jobs`) | Long-running commands as jobs with bounded output | jobs pill and list | recommended |
 | **Compact At** (`packages/pi-compact-at`) | Compact at a token limit you choose, with a default (`/compact-at`) | limit in the context popover and bar, `/compact-at` | optional, inert until set |
 | **Team Console** (`packages/pi-team-console`) | Web UI for all agents: chat, board, status, phone friendly | | optional, recommended |
