@@ -16,8 +16,8 @@ A first agent in five steps. It then becomes your coordinator and can set up the
    ```
    > Register yourself as "Dev Agent 1" in team "dev" (you coordinate the others).
 
-   The agent calls `team_register`. From then on it is reachable by the other agents and
-   survives restarts under the same identity.
+   The agent calls `team_register`. It is reachable while its Pi process is live.
+   Resume the same Pi session to keep the registered identity across a restart.
 5. **Let it take over.** Ask it to read this repository's README and `recipes/` (with a
    `git:` install, `<repo>` is the folder Pi cloned to) and offer next steps, typically:
    the web console (`packages/pi-team-console`), more agents (clone with

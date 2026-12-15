@@ -1,10 +1,14 @@
 # pi-durable-inbox
 
-Filesystem-backed durable messaging for Pi extension packages. Library only —
-not a Pi extension and not loadable by Pi; consumed by extension packages
-such as `pi-agentic-team` and `pi-watch`.
+Agents should be able to notify teammates reliably even across a reload or
+restart. Durable Inbox writes each message to disk before trying to deliver it,
+then hands it to Pi's native messaging API. Pi can steer a busy agent or wake an
+idle one without using the terminal's input buffer. The file remains available
+if immediate delivery fails.
 
-Provides:
+This is a library used by [Agentic Team](../agentic-team/README.md) and
+[Watch](../pi-watch/README.md), not an extension to install on its own. It
+provides:
 
 - `MessageStore`: one file per direct message, atomic writes, no database.
   Direct inboxes live at `inboxes/<recipient>/<id>.md`. Identity validation

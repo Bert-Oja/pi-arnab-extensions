@@ -11,11 +11,9 @@ highlights on a board. It was called `pi-web-ui` before 2026-12-04; see
 - **Bridge** (this package's Pi extension): loaded in each Pi session. It streams the conversation to the hub and
   injects prompts that arrive from the browser.
 
-![The team console on a desktop: agent list, chat with a review card, and the board](docs/desktop.webp)
+![The team console on a desktop: agent roster, provider meters, inline tool calls, and a merge review](docs/desktop.webp)
 
 <img src="docs/phone-chat.webp" alt="The chat on a phone" width="320"> <img src="docs/phone-board.webp" alt="The board on a phone" width="320">
-
-*Screenshots show invented agents and data.*
 
 Nothing runs unless you configure it: no config file means no server, and the
 bridge does nothing on a machine without one.
@@ -83,10 +81,10 @@ the bridge are up to date and the signed-in user has [ephemeral access](#access-
   and RPC sessions with an updated bridge appear under **Other sessions** for
   users with access. Their initial label is the working directory's basename.
   No history from before the bridge connected is recovered.
-- An agent that left the registry, is not connected, and has been silent for 30
-  days has its history, images, marks, alias and pins deleted. Registered and
-  connected agents are never pruned. Images of messages trimmed out of the
-  history are deleted with them.
+- Eligible unregistered sessions have their own
+  [visibility and retention rules](#unregistered-session-visibility-and-retention).
+  The history budget still applies, and images in trimmed messages are deleted
+  with them.
 
 ## Configuration
 
@@ -411,9 +409,10 @@ sessions) lives under `state/` in the same directory, mode 0700/0600.
   session reports a blocking extension UI prompt, with the current tool name
   when known. It is separate
   from waiting on subagents and clears when the prompt closes or the agent goes
-  offline. Respond in Pi; the console does not mirror prompt text or actions.
-  Screens that do not emit Pi's `ui_prompt_start` / `ui_prompt_end` events are
-  not detected.
+  offline. Web chat does not mirror prompt text or actions. Respond in Pi,
+  locally or through the [Terminal tab](#use-the-pi-terminal) on an eligible
+  session. Screens that do not emit Pi's `ui_prompt_start` / `ui_prompt_end`
+  events are not detected.
 - **Subagent models**: the top status bar and inline `Agent` and
   `SubagentWorkflow` chips show reported models, not requested launch settings.
   The labels appear once the subagent has reported work. Hover or open a chip
