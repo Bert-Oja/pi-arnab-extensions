@@ -4,9 +4,9 @@ import test from "node:test";
 // @ts-expect-error The browser modules are plain JavaScript without type declarations.
 import { groupFilterKey, groupStorageKey, sidebarSections, SidebarGroupExpansion } from "../web/sidebar-layout.js";
 
-type Agent = { key: string; name: string; alias?: string; pinned?: boolean; muted?: boolean; ephemeral?: boolean; flags?: number; unread?: number };
-const member: Agent = { key: "finch", name: "Finch", flags: 4 };
-const lead: Agent = { key: "robin", name: "Robin", alias: "Ruby", unread: 2 };
+type Agent = { key: string; name: string; alias?: string; pinned?: boolean; muted?: boolean; ephemeral?: boolean; flags?: number; highlights?: number; unread?: number };
+const member: Agent = { key: "finch", name: "Finch", flags: 4, highlights: 3 };
+const lead: Agent = { key: "robin", name: "Robin", alias: "Ruby", flags: 6, highlights: 8, unread: 2 };
 const unmapped: Agent = { key: "wren", name: "Wren" };
 const scratch: Agent = { key: "scratch-1", name: "Sketchpad", ephemeral: true };
 const grove = { id: "grove", label: "Grove", leadKey: lead.key, memberKeys: [lead.key, member.key] };
@@ -45,9 +45,10 @@ test("projected rows are unique and the separate lead card does not contribute t
 	const { groups, rest, other, selectedGroup } = sidebarSections(rows, [
 		{ ...grove, memberKeys: [member.key, lead.key, member.key, scratch.key, "absent"] }, second,
 	], rows, member.key);
-	assert.deepEqual(groups.map((group: { rows: Agent[]; needs: number; unread: boolean }) => [keys(group.rows), group.needs, group.unread]), [
-		[[member.key], 1, false], [[newMember.key], 0, true],
+	assert.deepEqual(groups.map((group: { rows: Agent[]; reviews: number; highlights: number }) => [keys(group.rows), group.reviews, group.highlights]), [
+		[[member.key], 4, 3], [[newMember.key], 0, 0],
 	]);
+	assert.ok(groups.every((group: object) => !("unread" in group)), "unread messages are not projected onto a group");
 	assert.equal(groups[0].leadRow, lead);
 	assert.equal(groups[1].leadRow, undefined);
 	assert.deepEqual(keys(rest), [unmapped.key]);
@@ -55,17 +56,17 @@ test("projected rows are unique and the separate lead card does not contribute t
 	assert.equal(selectedGroup, grove.id);
 });
 
-test("a pinned lead keeps the byline but does not contribute a row, needs, or unread", () => {
-	const pinnedLead = { ...lead, pinned: true, flags: 6 };
-	const rows = [{ ...member, flags: 0 }, pinnedLead];
+test("a pinned lead keeps the byline but does not contribute to peer badges", () => {
+	const pinnedLead = { ...lead, pinned: true };
+	const rows = [{ ...member, flags: 0, highlights: 0 }, pinnedLead];
 	const { groups, pinned, selectedGroup } = sidebarSections(rows, [grove], rows, lead.key);
 	assert.deepEqual(keys(groups[0].rows), [member.key]);
 	assert.equal(groups[0].leadRow, undefined);
 	assert.equal(groups[0].pinnedLead, pinnedLead);
 	assert.equal(sidebarSections([rows[0]], [grove], rows, null).groups[0].pinnedLead, undefined);
 	assert.deepEqual(sidebarSections([pinnedLead], [grove], rows, null).groups, [], "no group is needed for an already pinned lead alone");
-	assert.equal(groups[0].needs, 0);
-	assert.equal(groups[0].unread, false);
+	assert.equal(groups[0].reviews, 0);
+	assert.equal(groups[0].highlights, 0);
 	assert.deepEqual(keys(pinned), [lead.key]);
 	assert.equal(selectedGroup, undefined, "the pinned row is already visible outside the group");
 });
@@ -92,14 +93,29 @@ test("filters can show the lead alone or peers alone without changing peer selec
 	assert.deepEqual(keys(peersOnly.groups[0].rows), [member.key]);
 	assert.equal(peersOnly.groups[0].leadRow, undefined);
 	assert.equal(peersOnly.groups[0].pinnedLead, undefined);
-	assert.equal(peersOnly.groups[0].needs, 1);
-	assert.equal(peersOnly.groups[0].unread, false);
+	assert.equal(peersOnly.groups[0].reviews, 4);
+	assert.equal(peersOnly.groups[0].highlights, 3);
 	assert.equal(peersOnly.selectedGroup, undefined);
 	const leadOnly = sidebarSections([lead], [grove], rows, member.key);
 	assert.equal(leadOnly.groups[0].leadRow, lead);
 	assert.deepEqual(leadOnly.groups[0].rows, []);
-	assert.equal(leadOnly.groups[0].unread, false);
+	assert.equal(leadOnly.groups[0].reviews, 0);
+	assert.equal(leadOnly.groups[0].highlights, 0);
 	assert.equal(leadOnly.selectedGroup, grove.id);
+});
+
+test("peer totals count marks, not agents, and exclude pinned, muted, absent and filtered peers", () => {
+	const marked = [
+		{ ...member, key: "extra", flags: 2, highlights: 5 },
+		{ ...member, key: "pinned-peer", pinned: true },
+		{ ...member, key: "muted-peer", muted: true },
+		{ ...member, key: "filtered-peer" },
+	];
+	const all = [lead, member, ...marked];
+	const [group] = sidebarSections(all.slice(0, -1), [{ ...grove, memberKeys: [...keys(all), "absent"] }], all, null).groups;
+	assert.deepEqual(keys(group.rows), [member.key, "extra"]);
+	assert.equal(group.reviews, 6);
+	assert.equal(group.highlights, 8);
 });
 
 test("lead navigation leaves a group collapsed or open according to the existing preference", () => {

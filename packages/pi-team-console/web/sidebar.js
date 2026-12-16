@@ -87,7 +87,7 @@ function row(a, leadGroup) {
 }
 
 function groupSection(group, index, selectedGroup) {
-	const { id, label: name, leadRow, pinnedLead, rows, needs, unread } = group;
+	const { id, label: name, leadRow, pinnedLead, rows, reviews, highlights } = group;
 	const title = esc(name);
 	const groupId = esc(id);
 	let heading = `<div class="team-group-heading"><span class="team-group-title" title="${title}">${title}</span></div>`;
@@ -96,11 +96,15 @@ function groupSection(group, index, selectedGroup) {
 		const open = groupExpansion.isOpen(id);
 		const target = `team-group-rows-${index}`;
 		const count = open ? "" : `${rows.length}${leadRow || pinnedLead ? " more" : ""} ${rows.length === 1 ? "agent" : "agents"}`;
-		const accessibleName = [name, count, needs > 0 ? `Needs you: ${needs}` : "", unread ? "Unread" : ""].filter(Boolean).join(", ");
+		const reviewLabel = !open && reviews > 0 ? `${reviews} open ${reviews === 1 ? "review" : "reviews"}` : "";
+		const highlightLabel = !open && highlights > 0 ? `${highlights} ${highlights === 1 ? "highlight" : "highlights"}` : "";
+		const badges = (reviewLabel ? `<span class="chip flag" title="${reviewLabel}">⚑ ${reviews}</span>` : "") +
+			(highlightLabel ? `<span class="chip star" title="${highlightLabel}">★ ${highlights}</span>` : "");
+		const accessibleName = [name, count, reviewLabel, highlightLabel].filter(Boolean).join(", ");
 		heading = `<button type="button" class="team-group-toggle${id === selectedGroup ? " contains-selection" : ""}" data-group-toggle="${groupId}" aria-expanded="${open}" aria-controls="${target}" aria-label="${esc(accessibleName)}">
 			<span class="team-group-chevron" aria-hidden="true">${open ? "▾" : "▸"}</span>
 			<span class="team-group-title" title="${title}">${title}</span>
-			<span class="team-group-meta" aria-hidden="true">${count ? `<span class="team-group-count">${count}</span>` : ""}${needs > 0 ? ` <span class="chip flag">⚑ ${needs}</span>` : ""}${unread ? ' <span class="team-group-unread">●</span>' : ""}</span>
+			${count ? `<span class="team-group-meta${badges ? " has-attention" : ""}" aria-hidden="true"><span class="team-group-count" title="${count}">${count}</span><span class="team-group-count-short" title="${count}">+${rows.length}</span>${badges}</span>` : ""}
 		</button>`;
 		peers = `<div class="team-group-rows" id="${target}"${open ? "" : " hidden"}>${open ? rows.map((a) => row(a)).join("") : ""}</div>`;
 	}

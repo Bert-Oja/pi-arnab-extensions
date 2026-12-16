@@ -35,8 +35,8 @@ export function sidebarSections(list, layout, agents, selected) {
 	});
 	sections.groups = groups.filter(({ rows, leadRow }) => leadRow || rows.length > 0).map((group) => ({
 		...group,
-		needs: group.rows.filter((a) => a.flags > 0).length,
-		unread: group.rows.some((a) => a.unread > 0),
+		reviews: group.rows.reduce((total, a) => total + (a.flags ?? 0), 0),
+		highlights: group.rows.reduce((total, a) => total + (a.highlights ?? 0), 0),
 	}));
 	// Temporary filters do not change ownership. Only a selected peer needs revealing.
 	const selectedHome = groupOf.get(selected);

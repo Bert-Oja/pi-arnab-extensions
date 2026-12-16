@@ -24,8 +24,11 @@ running yet. What you can see or do depends on [your account’s access](configu
 
 - **Sidebar**: pinned agents first. If the hub has
   [a team layout](configuration.md#optional-group-agents-in-the-sidebar), the
-  remaining team agents can appear in collapsible groups. Click a group title
-  to show or hide its other members; the lead's card stays visible and opens
+  remaining team agents can appear in collapsible groups. A collapsed header
+  counts open reviews (⚑) and highlights (★) for you from the hidden members,
+  not unread conversations. Expand it to see those badges and unread dots on
+  the individual rows. Click a group title to show or hide its other members;
+  the lead's card stays visible and opens
   their conversation without expanding the group. A pinned lead keeps their
   full card under **Pinned** and gets a **Lead:** shortcut in the group when
   other members match the filters. A muted lead stays under **Muted**. Filters apply
