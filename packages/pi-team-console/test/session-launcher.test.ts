@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import { consolePaths, DEFAULT_SESSION_CONTROLS, SCRATCH_PROFILE } from "../src/config.ts";
 import { launchSession } from "../src/hub/session-launcher.ts";
@@ -52,52 +52,54 @@ test("Scratch preflight rejects shared or symlinked roots and refuses to reuse a
 	}
 });
 
-test("a stale tmux socket left after the server exited does not block a launch", { skip: !process.getuid?.() }, async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pi-stale-socket-test-"));
-	const paths = consolePaths(dir);
-	const record = join(dir, "tmux-calls");
-	const fakeTmux = join(dir, "fake-tmux");
-	await writeFile(fakeTmux, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(record)}\ncase "$*" in\n  *list-sessions*) printf 'no server running on %s\\n' "$0" >&2; exit 1 ;;\nesac\nexit 0\n`);
-	await chmod(fakeTmux, 0o700);
-	await mkdir(paths.state, { mode: 0o700 });
+async function tmuxQueryFixture(t: TestContext, query: string, prefix = "pi-tmux-") {
+	const dir = await mkdtemp(join(tmpdir(), prefix));
 	const server = createServer();
+	t.after(async () => {
+		if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+		await rm(dir, { recursive: true, force: true });
+	});
+	const paths = consolePaths(dir);
+	const tmuxPath = join(dir, "fake-tmux");
+	await writeFile(tmuxPath, `#!/bin/sh\nprintf '%s\\n' "$*" >> "$0.calls"\nif [ "$5" = list-sessions ]; then\n${query}\nfi\nexit 0\n`, { mode: 0o700 });
+	await mkdir(paths.state, { mode: 0o700 });
 	server.listen(join(paths.state, "sessions.tmux"));
 	await once(server, "listening");
-	const root = join(dir, "scratch");
-	await mkdir(root, { mode: 0o700 });
-	try {
-		await launchSession({
+	const scratchRoot = join(dir, "scratch");
+	await mkdir(scratchRoot, { mode: 0o700 });
+	return {
+		scratchRoot,
+		async calls() { return (await readFile(`${tmuxPath}.calls`, "utf8")).trim().split("\n"); },
+		launch: () => launchSession({
 			paths,
-			settings: { ...DEFAULT_SESSION_CONTROLS, scratchRoot: root, piPath: process.execPath, tmuxPath: fakeTmux },
+			settings: { ...DEFAULT_SESSION_CONTROLS, scratchRoot, piPath: process.execPath, tmuxPath },
 			profile: SCRATCH_PROFILE, key, authorized: () => true,
-		});
-		const calls = (await readFile(record, "utf8")).trim().split("\n");
-		assert.ok(calls.some((line) => line.includes("list-sessions")));
-		assert.ok(calls.some((line) => line.includes("new-session") && line.includes(`pi-${key}`)));
-	} finally {
-		server.close();
-		await rm(dir, { recursive: true, force: true });
-	}
+		}),
+	};
+}
+
+const noServer = `printf 'no server running on %s\\n' "$2" >&2`;
+
+test("tmux's stale-socket response for the queried socket does not block a launch", { skip: !process.getuid?.() }, async (t) => {
+	const fixture = await tmuxQueryFixture(t, `${noServer}; exit 1`);
+	await fixture.launch();
+	const calls = await fixture.calls();
+	assert.equal(calls.length, 2);
+	assert.match(calls[0]!, /list-sessions/);
+	assert.ok(calls[1]!.includes("new-session") && calls[1]!.includes(`pi-${key}`));
 });
 
-test("a tmux socket that cannot be queried still blocks a launch", { skip: !process.getuid?.() }, async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pi-broken-socket-test-"));
-	const paths = consolePaths(dir);
-	const fakeTmux = join(dir, "fake-tmux");
-	await writeFile(fakeTmux, "#!/bin/sh\nprintf 'error connecting to socket: Permission denied\\n' >&2\nexit 1\n");
-	await chmod(fakeTmux, 0o700);
-	await mkdir(paths.state, { mode: 0o700 });
-	const server = createServer();
-	server.listen(join(paths.state, "sessions.tmux"));
-	await once(server, "listening");
-	try {
-		await assert.rejects(launchSession({
-			paths,
-			settings: { ...DEFAULT_SESSION_CONTROLS, scratchRoot: join(dir, "scratch"), piPath: process.execPath, tmuxPath: fakeTmux },
-			profile: SCRATCH_PROFILE, key, authorized: () => true,
-		}), /socket could not be queried/);
-	} finally {
-		server.close();
-		await rm(dir, { recursive: true, force: true });
-	}
-});
+for (const [reason, query, prefix] of [
+	["permission denial with the no-server phrase in the socket path", `printf 'error connecting to %s (Permission denied)\\n' "$2" >&2; exit 1`, "no server running-"],
+	["a no-server response for a different socket", `printf 'no server running on %s.other\\n' "$2" >&2; exit 1`],
+	["a no-server response with an unexpected exit status", `${noServer}; exit 2`],
+] as const) {
+	test(`tmux rejects ${reason} without creating a workspace`, { skip: !process.getuid?.() }, async (t) => {
+		const fixture = await tmuxQueryFixture(t, query, prefix);
+		await assert.rejects(fixture.launch(), /socket could not be queried/);
+		assert.deepEqual(await readdir(fixture.scratchRoot), []);
+		const calls = await fixture.calls();
+		assert.equal(calls.length, 1);
+		assert.match(calls[0]!, /list-sessions/);
+	});
+}

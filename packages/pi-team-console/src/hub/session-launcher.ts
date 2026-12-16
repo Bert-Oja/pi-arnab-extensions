@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
 import { constants } from "node:fs";
 import { access, lstat, mkdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -129,11 +129,12 @@ export async function launchSession({ paths, settings, profile, key, authorized 
 		try {
 			({ stdout } = await run(tmuxPath, [...tmux, "list-sessions", "-F", "#{session_name}"], { ...COMMAND_OPTIONS, env }));
 		} catch (error) {
-			const stderr = String((error as { stderr?: unknown }).stderr ?? "");
-			// tmux leaves its socket file behind when the server exits without
-			// cleanup (a machine restart, for example). A later new-session
-			// replaces it, so an absent server is not a launch failure.
-			if (!stderr.includes("no server running")) {
+			const failure = error as ExecFileException & { stderr?: string };
+			// An unclean exit can leave a stale socket that new-session replaces.
+			// Match tmux's no-server response for this socket, not words that
+			// could also occur in a path printed by an unrelated error.
+			if (failure.code !== 1 || failure.killed || failure.signal ||
+				failure.stderr?.trimEnd() !== `no server running on ${socket}`) {
 				throw new SessionLaunchError("The session launcher socket could not be queried. Check the host before retrying.");
 			}
 		}
