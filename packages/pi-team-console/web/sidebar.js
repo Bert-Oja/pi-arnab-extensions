@@ -95,12 +95,12 @@ function groupSection(group, index, selectedGroup) {
 	if (rows.length) {
 		const open = groupExpansion.isOpen(id);
 		const target = `team-group-rows-${index}`;
-		const count = `${rows.length}${leadRow || pinnedLead ? " more" : ""} ${rows.length === 1 ? "agent" : "agents"}`;
+		const count = open ? "" : `${rows.length}${leadRow || pinnedLead ? " more" : ""} ${rows.length === 1 ? "agent" : "agents"}`;
 		const accessibleName = [name, count, needs > 0 ? `Needs you: ${needs}` : "", unread ? "Unread" : ""].filter(Boolean).join(", ");
 		heading = `<button type="button" class="team-group-toggle${id === selectedGroup ? " contains-selection" : ""}" data-group-toggle="${groupId}" aria-expanded="${open}" aria-controls="${target}" aria-label="${esc(accessibleName)}">
 			<span class="team-group-chevron" aria-hidden="true">${open ? "▾" : "▸"}</span>
 			<span class="team-group-title" title="${title}">${title}</span>
-			<span class="team-group-meta" aria-hidden="true"><span class="team-group-count">${count}</span>${needs > 0 ? ` <span class="chip flag">⚑ ${needs}</span>` : ""}${unread ? ' <span class="team-group-unread">●</span>' : ""}</span>
+			<span class="team-group-meta" aria-hidden="true">${count ? `<span class="team-group-count">${count}</span>` : ""}${needs > 0 ? ` <span class="chip flag">⚑ ${needs}</span>` : ""}${unread ? ' <span class="team-group-unread">●</span>' : ""}</span>
 		</button>`;
 		peers = `<div class="team-group-rows" id="${target}"${open ? "" : " hidden"}>${open ? rows.map((a) => row(a)).join("") : ""}</div>`;
 	}
