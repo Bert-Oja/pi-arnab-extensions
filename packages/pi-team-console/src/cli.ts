@@ -159,6 +159,11 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
 					} catch (error) {
 						io.err(`Config reload failed: ${error instanceof Error ? error.message : String(error)}\n`);
 					}
+					try {
+						if (await hub.reloadTeamLayout()) io.out("Team layout reloaded.\n");
+					} catch (error) {
+						io.err(`Team layout reload failed; keeping the previous layout: ${error instanceof Error ? error.message : String(error)}\n`);
+					}
 				};
 				let reloadQueue = Promise.resolve();
 				const onReload = () => { reloadQueue = reloadQueue.then(reload); };

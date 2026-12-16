@@ -425,13 +425,22 @@ export type TerminalUpdate = TerminalChannel & (
 	| { type: "terminalScreen"; text: string }
 );
 
+/** Display metadata projected from the agents already visible to this viewer. */
+export interface TeamLayoutGroup {
+	id: string;
+	label: string;
+	memberKeys: string[];
+	/** Only when the lead is visible and unmuted. */
+	leadKey?: string;
+}
+
 export type HubToBrowser =
 	| TerminalUpdate
 	| (ModelReply & { agentKey: string })
 	| { type: "modelFavorites"; favorites: ModelPreset[] }
 	| { type: "modelSwitchPolicy"; revision?: string }
 	| { type: "hello"; user: UserInfo; protocol: number; /** Display names of every user, keyed by id, to label marks set by others. */ users?: Record<string, string>; modelFavorites?: ModelPreset[]; modelSwitchRevision?: string; sendClock?: number }
-	| { type: "agents"; agents: AgentSummary[]; teams: string[]; sessionControls?: { profiles: Array<{ id: string; label: string }> } }
+	| { type: "agents"; agents: AgentSummary[]; teams: string[]; teamLayout?: TeamLayoutGroup[]; sessionControls?: { profiles: Array<{ id: string; label: string }> } }
 	| { type: "sessionControlResult"; requestId: string; action: "start" | "close"; ok: boolean; agentKey?: string; error?: string }
 	| { type: "stats"; sources: StatSource[] }
 	| { type: "toolUpdate"; agentKey: string; messageId: string; tool: ToolInfo }

@@ -3,10 +3,15 @@ import { KINDS, titleFor, waitingText, inputWaitText } from "./running.js";
 import { store, send, selectAgent } from "./store.js";
 import { esc, dur, plainInline } from "./render.js";
 import { modelLabel } from "./model-label.js";
+import { appUrl } from "./paths.js";
+import { groupFilterKey, groupStorageKey, sidebarSections, SidebarGroupExpansion } from "./sidebar-layout.js";
 
 const label = (a) => a.alias || a.name;
 const $ = (id) => document.getElementById(id);
 const OTHER_TOGGLE = "[data-other-toggle]";
+const GROUP_TOGGLE = "[data-group-toggle]";
+const groupExpansion = new SidebarGroupExpansion(localStorage);
+const mountPath = appUrl("./").pathname;
 let otherOpen = false;
 let chipLayoutFrame = 0;
 
@@ -77,19 +82,33 @@ function row(a) {
 		<div class="orig" title="${name}">${name}${model ? ` <span class="model" title="${esc(a.model)}">· ${esc(model)}</span>` : ""}</div><div class="line2 ${line.cls ?? ""}">${esc(line.text)}</div></div></div></div>`;
 }
 
+function groupSection(group, index, selectedGroup) {
+	const open = groupExpansion.isOpen(group.id);
+	const target = `team-group-rows-${index}`;
+	const title = esc(group.label);
+	const lead = group.lead ? `Lead: ${label(group.lead)}` : "";
+	const count = `${group.rows.length} ${group.rows.length === 1 ? "agent" : "agents"}`;
+	const accessibleName = [group.label, lead, count, group.needs > 0 ? `Needs you: ${group.needs}` : "", group.unread ? "Unread" : ""].filter(Boolean).join(", ");
+	return `<button type="button" class="team-group-toggle${group.id === selectedGroup ? " contains-selection" : ""}" data-group-toggle="${esc(group.id)}" aria-expanded="${open}" aria-controls="${target}" aria-label="${esc(accessibleName)}">
+		<span class="team-group-chevron" aria-hidden="true">${open ? "▾" : "▸"}</span>
+		<span><span class="team-group-title" title="${title}">${title}</span>${lead ? `<span class="team-group-lead" title="${esc(lead)}">${esc(lead)}</span>` : ""}</span>
+		<span class="team-group-meta" aria-hidden="true"><span class="team-group-count">${count}</span>${group.needs > 0 ? ` <span class="chip flag">⚑ ${group.needs}</span>` : ""}${group.unread ? ' <span class="team-group-unread">●</span>' : ""}</span>
+		</button><div class="team-group-rows" id="${target}"${open ? "" : " hidden"}>${open ? group.rows.map(row).join("") : ""}</div>`;
+}
+
 export function renderSidebar() {
 	const sort = (x, y) => label(x).toLowerCase().localeCompare(label(y).toLowerCase());
 	const selectedSession = (a) => a.ephemeral && a.key === store.selected;
 	const list = store.agents.filter((a) => visible(a) || selectedSession(a)).sort(sort);
-	// Muted team agents keep their separate section. Sessions instead keep their
-	// Pinned or Other placement when muted, with the same muted row styling.
-	const muted = list.filter((a) => !a.ephemeral && a.muted);
-	const pinned = list.filter((a) => a.pinned && (!a.muted || a.ephemeral));
-	const rest = list.filter((a) => !a.ephemeral && !a.muted && !a.pinned);
-	const other = list.filter((a) => a.ephemeral && !a.pinned);
+	const { pinned, muted, other, rest, groups, selectedGroup } = sidebarSections(list, store.teamLayout, store.agents, store.selected);
+	groupExpansion.sync(groups ? groupStorageKey(mountPath, store.user?.id) : null,
+		groups ? store.selected : null, selectedGroup, groups ? groupFilterKey(store.filters) : null);
 	let html = "";
 	if (pinned.length) html += `<div class="section">Pinned</div>${pinned.map(row).join("")}`;
-	if (rest.length) html += (pinned.length ? '<div class="section">Agents</div>' : "") + rest.map(row).join("");
+	if (groups) {
+		html += groups.map((group, index) => groupSection(group, index, selectedGroup)).join("");
+		if (rest.length) html += '<div class="section">Other agents</div>' + rest.map(row).join("");
+	} else if (rest.length) html += (pinned.length ? '<div class="section">Agents</div>' : "") + rest.map(row).join("");
 	if (other.length) {
 		const { team, needs, unread, q } = store.filters;
 		const keepOpen = team !== "All" || needs || unread || q.trim() !== "" || other.some(selectedSession);
@@ -105,9 +124,13 @@ export function renderSidebar() {
 	}
 	const agentlist = $("agentlist");
 	const otherFocused = document.activeElement?.matches(OTHER_TOGGLE);
+	const focusedGroup = document.activeElement?.closest(GROUP_TOGGLE)?.dataset.groupToggle;
 	agentlist.innerHTML = html || '<div class="empty">No agents match these filters.</div>';
 	fitChips(agentlist);
 	if (otherFocused) agentlist.querySelector(OTHER_TOGGLE)?.focus({ preventScroll: true });
+	if (focusedGroup !== undefined) {
+		Array.from(agentlist.querySelectorAll(GROUP_TOGGLE)).find((button) => button.dataset.groupToggle === focusedGroup)?.focus({ preventScroll: true });
+	}
 	$("count").textContent = `${list.length} of ${store.agents.length} agents`;
 
 	const teams = ["All", ...store.teams, "Unassigned"];
@@ -119,6 +142,14 @@ export function renderSidebar() {
 	$("statuschips").innerHTML =
 		`<span class="fchip${store.filters.needs ? " on" : ""}" data-f="needs">⚑ Needs you · ${needs}</span>` +
 		`<span class="fchip tchip${store.filters.unread ? " on" : ""}" data-f="unread">● Unread · ${unread}</span>`;
+}
+
+// New selections auto-expand on render. A programmatic re-selection of the current
+// agent should also reveal it, even when selectAgent() can skip its usual render.
+export function revealSidebarSelection(render) {
+	if (store.teamLayout === undefined) return;
+	groupExpansion.revealSelection();
+	if (render) renderSidebar();
 }
 
 export function initSidebar() {
@@ -139,6 +170,11 @@ export function initSidebar() {
 		}
 	});
 	$("sidebar").addEventListener("click", (e) => {
+		const group = e.target.closest(GROUP_TOGGLE);
+		if (group) {
+			groupExpansion.toggle(group.dataset.groupToggle);
+			return renderSidebar();
+		}
 		const toggle = e.target.closest(OTHER_TOGGLE);
 		if (toggle) {
 			if (toggle.getAttribute("aria-disabled") === "true") return;

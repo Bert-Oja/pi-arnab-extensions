@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+// @ts-expect-error The browser modules are plain JavaScript without type declarations.
+import { groupFilterKey, groupStorageKey, sidebarSections, SidebarGroupExpansion } from "../web/sidebar-layout.js";
+
+type Agent = { key: string; name: string; alias?: string; pinned?: boolean; muted?: boolean; ephemeral?: boolean; flags?: number; unread?: number };
+const member: Agent = { key: "finch", name: "Finch", flags: 4 };
+const lead: Agent = { key: "robin", name: "Robin", alias: "Ruby", unread: 2 };
+const unmapped: Agent = { key: "wren", name: "Wren" };
+const scratch: Agent = { key: "scratch-1", name: "Sketchpad", ephemeral: true };
+const grove = { id: "grove", label: "Grove", leadKey: lead.key, memberKeys: [lead.key, member.key] };
+const keys = (rows: Agent[]) => rows.map((row) => row.key);
+
+const filters = { team: "All", needs: false, unread: false, q: "" };
+const mount = "/fictional/console/";
+const viewer = groupStorageKey(mount, "viewer-one");
+function setupExpansion() {
+	const data = new Map<string, string>();
+	const storage = {
+		getItem: (key: string) => data.get(key) ?? null,
+		setItem: (key: string, value: string) => { data.set(key, value); },
+	};
+	return { data, storage, expansion: new SidebarGroupExpansion(storage) };
+}
+
+test("omitted and empty layouts share legacy buckets but only the latter enables group mode", () => {
+	const both = { ...member, muted: true, pinned: true };
+	const pinnedScratch = { ...scratch, muted: true, pinned: true };
+	const otherScratch = { ...scratch, key: "scratch-2", muted: true };
+	const rows = [both, lead, unmapped, pinnedScratch, otherScratch];
+	const flat = sidebarSections(rows, undefined, rows, null);
+	assert.equal(flat.groups, undefined);
+	assert.deepEqual(keys(flat.rest), [lead.key, unmapped.key]);
+	assert.deepEqual(keys(flat.pinned), [pinnedScratch.key]);
+	assert.deepEqual(keys(flat.muted), [both.key]);
+	assert.deepEqual(keys(flat.other), [otherScratch.key]);
+	assert.deepEqual(sidebarSections(rows, [], rows, null), { ...flat, groups: [] });
+});
+
+test("projected rows are unique and alphabetical with the lead first; numbers are scoped to each group", () => {
+	const newMember: Agent = { key: "oriole", name: "Oriole", unread: 3 };
+	const second = { id: "meadow", label: "Meadow", memberKeys: [member.key, newMember.key] };
+	const rows = [member, newMember, lead, unmapped, scratch];
+	const { groups, rest, other, selectedGroup } = sidebarSections(rows, [
+		{ ...grove, memberKeys: [member.key, lead.key, member.key, scratch.key, "absent"] }, second,
+	], rows, member.key);
+	assert.deepEqual(groups.map((group: { rows: Agent[]; needs: number; unread: boolean }) => [keys(group.rows), group.needs, group.unread]), [
+		[[lead.key, member.key], 1, true], [[newMember.key], 0, true],
+	]);
+	assert.equal(groups[0].lead.alias, "Ruby");
+	assert.deepEqual(keys(rest), [unmapped.key]);
+	assert.deepEqual(keys(other), [scratch.key]);
+	assert.equal(selectedGroup, grove.id);
+});
+
+test("a pinned lead keeps the byline but does not contribute a row, needs, or unread", () => {
+	const pinnedLead = { ...lead, pinned: true, flags: 6 };
+	const rows = [{ ...member, flags: 0 }, pinnedLead];
+	const { groups, pinned, selectedGroup } = sidebarSections(rows, [grove], rows, lead.key);
+	assert.deepEqual(keys(groups[0].rows), [member.key]);
+	assert.equal(groups[0].lead, pinnedLead);
+	assert.equal(groups[0].needs, 0);
+	assert.equal(groups[0].unread, false);
+	assert.deepEqual(keys(pinned), [lead.key]);
+	assert.equal(selectedGroup, undefined, "the pinned row is already visible outside the group");
+});
+
+test("a muted or ACL-absent lead cannot appear in a byline; groups with no eligible rows disappear", () => {
+	const mutedLead = { ...lead, pinned: true, muted: true };
+	const rows = [member, mutedLead];
+	const onlyLead = { id: "hidden", label: "Hidden", leadKey: "invisible", memberKeys: ["invisible"] };
+	const { groups, muted, pinned } = sidebarSections(rows, [grove, onlyLead], rows, null);
+	assert.equal(groups.length, 1);
+	assert.equal(groups[0].lead, undefined);
+	assert.deepEqual(keys(muted), [lead.key]);
+	assert.deepEqual(pinned, []);
+	const absentLead = sidebarSections([member], [grove], [member], null);
+	assert.equal(absentLead.groups[0].lead, undefined);
+	assert.deepEqual(sidebarSections([mutedLead], [grove], rows, null).groups, []);
+});
+
+test("counts come only from filtered-in rows; a filtered-out lead stays a byline and keeps selection ownership", () => {
+	const { groups, selectedGroup } = sidebarSections([member], [grove], [member, lead], lead.key);
+	assert.deepEqual(keys(groups[0].rows), [member.key]);
+	assert.equal(groups[0].lead, lead);
+	assert.equal(groups[0].needs, 1);
+	assert.equal(groups[0].unread, false);
+	assert.equal(selectedGroup, grove.id);
+});
+
+test("new selections open their group without persisting; manual collapse survives a routine refresh", () => {
+	const { data, expansion } = setupExpansion();
+	expansion.sync(viewer, null, undefined, null);
+	assert.equal(expansion.isOpen(grove.id), false);
+	expansion.sync(viewer, member.key, grove.id, null);
+	assert.equal(expansion.isOpen(grove.id), true);
+	assert.equal(data.size, 0);
+	expansion.toggle(grove.id);
+	expansion.sync(viewer, member.key, grove.id, null);
+	assert.equal(expansion.isOpen(grove.id), false);
+	expansion.revealSelection();
+	assert.equal(expansion.isOpen(grove.id), true, "an explicit re-selection reveals the group");
+	expansion.toggle(grove.id);
+	expansion.sync(viewer, lead.key, grove.id, null);
+	assert.equal(expansion.isOpen(grove.id), true, "selecting a different member of the same group reveals it");
+	expansion.sync(viewer, unmapped.key, undefined, null);
+	assert.equal(expansion.isOpen(grove.id), false);
+});
+
+test("all active filter modes reveal matching groups without changing saved expansion", () => {
+	const { data, expansion } = setupExpansion();
+	const second = "meadow";
+	expansion.sync(viewer, member.key, grove.id, null);
+	expansion.toggle(grove.id); // Manually collapse the selected group.
+	expansion.toggle(second); // Manually persist an open group.
+	const saved = data.get(viewer);
+	for (const patch of [{ q: " Finch " }, { team: "Unassigned" }, { needs: true }, { unread: true }]) {
+		const active = groupFilterKey({ ...filters, ...patch });
+		expansion.sync(viewer, member.key, grove.id, active);
+		assert.equal(expansion.isOpen(grove.id), true);
+		assert.equal(expansion.isOpen(second), true);
+		expansion.toggle(grove.id);
+		expansion.toggle(second);
+		expansion.sync(viewer, member.key, grove.id, active);
+		assert.equal(expansion.isOpen(grove.id), false);
+		assert.equal(expansion.isOpen(second), false);
+		assert.equal(data.get(viewer), saved);
+	}
+	assert.equal(groupFilterKey({ ...filters, q: "   " }), null);
+	expansion.sync(viewer, member.key, grove.id, null);
+	assert.equal(expansion.isOpen(grove.id), false);
+	assert.equal(expansion.isOpen(second), true);
+});
+
+test("expansion persists across instances but is isolated by viewer and mount", () => {
+	const { storage, expansion } = setupExpansion();
+	expansion.sync(viewer, null, undefined, null);
+	expansion.toggle(grove.id);
+	const reloaded = new SidebarGroupExpansion(storage);
+	for (const scope of [groupStorageKey(mount, "viewer-two"), groupStorageKey("/fictional/other/", "viewer-one"), groupStorageKey(mount, undefined)]) {
+		reloaded.sync(scope, null, undefined, null);
+		assert.equal(reloaded.isOpen(grove.id), false);
+	}
+	reloaded.sync(viewer, null, undefined, null);
+	assert.equal(reloaded.isOpen(grove.id), true);
+	assert.notEqual(groupStorageKey("/a:b/", "c"), groupStorageKey("/a/", "b/:c"));
+});
+
+test("malformed or unavailable storage does not break manual toggling", () => {
+	const { data, expansion } = setupExpansion();
+	data.set(viewer, "[invalid JSON]");
+	expansion.sync(viewer, null, undefined, null);
+	assert.equal(expansion.isOpen(grove.id), false);
+	const blocked = new SidebarGroupExpansion({
+		getItem: () => { throw new Error("storage blocked"); },
+		setItem: () => { throw new Error("storage blocked"); },
+	});
+	blocked.sync(viewer, null, undefined, null);
+	blocked.toggle(grove.id);
+	assert.equal(blocked.isOpen(grove.id), true);
+});

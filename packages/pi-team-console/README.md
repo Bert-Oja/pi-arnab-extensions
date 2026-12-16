@@ -126,6 +126,52 @@ times the budget.
   to `server.host`, `port`, `basePath` or `secure` need a restart and are reported.
   A config that fails to parse is rejected and the previous one stays in force.
 
+### Optional: group agents in the sidebar
+
+Create `team-layout.json` next to `config.json` in the Console config directory.
+This is a **display layout**, not a reporting structure: it does not change
+team tags, permissions, or any `team-*` tool. Without the file (or with an
+empty `groups` list), the sidebar stays flat.
+
+```json
+{
+  "groups": [
+    {
+      "id": "operations",
+      "label": "Operations",
+      "lead": "10000000-0000-4000-8000-000000000001",
+      "members": ["10000000-0000-4000-8000-000000000002"]
+    },
+    {
+      "id": "development",
+      "label": "Development",
+      "includeTeam": "dev"
+    }
+  ]
+}
+```
+
+Use agent registry UUIDs (the `id` from `team_list_agents`), not display names
+or Pi session IDs. Group `id`s are stable keys for the open/closed preference;
+changing a label doesn't reset it. The optional `lead` is included automatically
+and shown first when present. `members` and `lead` override **every** tag rule,
+so don't list an agent explicitly in more than one group. Otherwise, the first
+`includeTeam` match in file order wins. Each agent has one home, but all of its
+tags still work in the team filter. Unmatched registered agents go under **Other
+agents**; Scratch and unregistered sessions remain under **Other sessions**.
+
+Pins move the full row to **Pinned** without changing its group or lead label.
+Muted agents stay under **Muted**, even if pinned. A muted lead's name is omitted
+from the group header. Hidden agents contribute no rows, names, counts or badges.
+Use group labels that are suitable for anyone who can see a member. Empty groups
+are hidden. Group expansion is remembered in this browser for each Console user;
+search and filters reveal matches without changing that preference.
+
+Send the hub `SIGHUP` (for a systemd installation, `systemctl --user reload
+pi-team-console`) to apply the file independently of `config.json`. An invalid
+edit keeps the last good layout; removing the file returns to the flat sidebar.
+No Pi reload is needed.
+
 ### Optional: Google sign-in for approved users
 
 Password sign-in works without Google. The Console can also sign in users you

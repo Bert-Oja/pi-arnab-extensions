@@ -16,6 +16,7 @@ import { ConfigError, DEFAULT_SESSION_CONTROLS, sessionProfiles, type ConsoleCon
 import { MAX_IMAGE_BYTES, sniffImage } from "../image.ts";
 import { isThinkingLevel, MAX_MODEL_FAVORITES, MAX_MODEL_OPTIONS, parseModelPreset, type ModelOption } from "../model-picker.ts";
 import { allowsModelSwitch, webModelArgs } from "../model-switch.ts";
+import { loadTeamLayout, projectTeamLayout, type TeamLayout } from "../team-layout.ts";
 import { isSubagentTool, MAX_SUBAGENT_MODELS, reportedModelRef, subagentModelText } from "../subagent-model.ts";
 import { MARK_DETAILS_MAX, MARK_TITLE_MAX, PROTOCOL_VERSION, STATUS_ITEMS_MAX, TASK_ITEMS_MAX, NOTE_BODY_MAX, TOOL_DETAIL_MAX, excerpt } from "../protocol.ts";
 import type {
@@ -296,6 +297,7 @@ export class Hub {
 	private stats: StatsRunner;
 	private push: PushService | undefined;
 	private google: GoogleOAuth | undefined;
+	private teamLayout: TeamLayout | undefined;
 	private readonly googleBindings: GoogleBindings;
 	private reloads: Promise<void> | undefined;
 
@@ -351,6 +353,11 @@ export class Hub {
 	// ── lifecycle ──────────────────────────────────────────────────────────────
 
 	async start(): Promise<void> {
+		try {
+			this.teamLayout = await loadTeamLayout(this.options.paths.teamLayoutFile);
+		} catch (error) {
+			console.error(`[pi-team-console] Team layout ignored; using a flat sidebar: ${(error as Error).message}`);
+		}
 		try {
 			this.google = await GoogleOAuth.open(this.options.config, this.options.googleIssuer);
 		} catch (error) {
@@ -429,6 +436,15 @@ export class Hub {
 		this.pruneTimer = setInterval(() => void this.pruneExpired(), PRUNE_INTERVAL_MS);
 		this.pruneTimer.unref();
 		this.scheduleEphemeralExpiry();
+	}
+
+	/** Apply the presentation file independently of config.json; a read or validation failure leaves it unchanged. */
+	async reloadTeamLayout(): Promise<boolean> {
+		const next = await loadTeamLayout(this.options.paths.teamLayoutFile);
+		if (this.stopped || JSON.stringify(next) === JSON.stringify(this.teamLayout)) return false;
+		this.teamLayout = next;
+		this.scheduleAgents();
+		return true;
 	}
 
 	/**
@@ -1176,7 +1192,13 @@ export class Hub {
 		const profiles = this.canManageSessions(user)
 			? sessionProfiles(this.options.config.sessionControls ?? DEFAULT_SESSION_CONTROLS).map(({ id, label }) => ({ id, label }))
 			: undefined;
-		return { type: "agents", agents, teams, ...(profiles?.length ? { sessionControls: { profiles } } : {}) };
+		// Use the same final visibility decision as the agent list; never send the raw
+		// configuration, hidden lead IDs, or groups with no visible members.
+		const teamLayout = this.teamLayout && projectTeamLayout(this.teamLayout, agents.flatMap((agent) => {
+			const current = this.agentRef(agent.key);
+			return current ? [{ ...current, key: agent.key, muted: this.store.isMuted(user, agent.key), connected: agent.connected }] : [];
+		}));
+		return { type: "agents", agents, teams, ...(teamLayout ? { teamLayout } : {}), ...(profiles?.length ? { sessionControls: { profiles } } : {}) };
 	}
 
 	private send(ws: WebSocket, message: HubToBrowser | HubToBridge): void {

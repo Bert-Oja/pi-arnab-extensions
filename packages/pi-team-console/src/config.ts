@@ -129,6 +129,8 @@ export function consoleDir(env: NodeJS.ProcessEnv = process.env, home: string = 
 export interface ConsolePaths {
 	dir: string;
 	config: string;
+	/** Optional display-only grouping; outside the authentication/ACL config. */
+	teamLayoutFile: string;
 	state: string;
 	/** Unix socket the bridges connect to; never exposed on the network. */
 	socket: string;
@@ -146,6 +148,7 @@ export function consolePaths(dir: string): ConsolePaths {
 	return {
 		dir,
 		config: join(dir, "config.json"),
+		teamLayoutFile: join(dir, "team-layout.json"),
 		state,
 		socket: join(state, "agent.sock"),
 		history: join(state, "history"),

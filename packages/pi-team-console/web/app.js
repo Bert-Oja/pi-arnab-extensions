@@ -1,7 +1,7 @@
 // Entry point: login, WebSocket lifecycle, protocol message handling, header and status bar.
 import { store, on, send, setSocket, selectAgent, selectedAgent, agentLabel, toast, setMarks, mergeMarks, noteAuthors } from "./store.js";
 import { esc, dur } from "./render.js";
-import { initSidebar, renderSidebar } from "./sidebar.js";
+import { initSidebar, renderSidebar, revealSidebarSelection } from "./sidebar.js";
 import { catchUp, initFeed, onAroundWindow, onJumpFailed, onLiveMessage, onNewerPage, renderFeed, resetRead } from "./feed.js";
 import { initBoard, renderBoard, renderTabs, switchView } from "./board.js";
 import { checkComposerSends, composerConnection, composerUser, initComposer, receiveSendResult, renderComposer } from "./composer.js";
@@ -144,6 +144,8 @@ function applyPendingAgent() {
 	if (!pendingAgent || !store.agents.some((a) => a.key === pendingAgent.key)) return;
 	const { key } = pendingAgent;
 	pendingAgent = null;
+	// An explicit notification/start request can target the current (manually collapsed) selection.
+	if (key === store.selected) revealSidebarSelection(store.loaded);
 	selectAgent(key);
 }
 function resetSessionControls() {
@@ -206,6 +208,7 @@ function handle(m) {
 			const before = agentLabel(selectedAgent());
 			store.agents = m.agents;
 			store.teams = m.teams ?? [];
+			store.teamLayout = m.teamLayout;
 			checkComposerSends();
 			sessionControls.setSnapshot(m.sessionControls);
 			modelSocketReady = true;
@@ -419,7 +422,7 @@ function showLogin() {
 	modelSocketReady = false;
 	resetSessionControls();
 	modelPicker.reset();
-	Object.assign(store, { agents: [], teams: [], messages: [], marks: [], loaded: false, openedKey: null });
+	Object.assign(store, { agents: [], teams: [], teamLayout: undefined, messages: [], marks: [], loaded: false, openedKey: null });
 	setMarks([]);
 	composerConnection(null);
 	$("banner").hidden = true;

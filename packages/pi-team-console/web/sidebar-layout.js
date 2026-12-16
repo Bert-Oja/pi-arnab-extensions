@@ -1,0 +1,113 @@
+// Pure sidebar projection and expansion state. The browser still owns row rendering.
+const canGroup = (a) => a && !a.ephemeral && !a.muted && !a.pinned;
+
+export function sidebarSections(list, layout, agents, selected) {
+	const sections = {
+		// Unregistered sessions keep their Pinned/Other placement even when muted.
+		pinned: list.filter((a) => a.pinned && (!a.muted || a.ephemeral)),
+		muted: list.filter((a) => !a.ephemeral && a.muted),
+		other: list.filter((a) => a.ephemeral && !a.pinned),
+		rest: list.filter(canGroup),
+		groups: undefined,
+		selectedGroup: undefined,
+	};
+	if (layout === undefined) return sections;
+
+	const byKey = new Map(agents.map((a) => [a.key, a]));
+	const groupOf = new Map();
+	const groups = layout.map(({ id, label, leadKey, memberKeys }) => {
+		const lead = byKey.get(leadKey);
+		const group = { id, label, lead: lead?.muted ? undefined : lead, rows: [] };
+		// A row belongs to at most one group; the first projected group wins.
+		for (const key of memberKeys) if (!groupOf.has(key)) groupOf.set(key, group);
+		return group;
+	});
+	sections.rest = sections.rest.filter((a) => {
+		const group = groupOf.get(a.key);
+		if (!group) return true;
+		// The input is already sorted; keep that order except for the lead.
+		if (a.key === group.lead?.key) group.rows.unshift(a);
+		else group.rows.push(a);
+		return false;
+	});
+	sections.groups = groups.filter(({ rows }) => rows.length > 0).map((group) => ({
+		...group,
+		needs: group.rows.filter((a) => a.flags > 0).length,
+		unread: group.rows.some((a) => a.unread > 0),
+	}));
+	// Use the unfiltered ownership so a temporary filter cannot change selection state.
+	if (canGroup(byKey.get(selected))) sections.selectedGroup = groupOf.get(selected)?.id;
+	return sections;
+}
+
+export function groupFilterKey({ team, needs, unread, q }) {
+	const needle = q.trim().toLowerCase();
+	return team !== "All" || needs || unread || needle ? JSON.stringify([team, needs, unread, needle]) : null;
+}
+
+export function groupStorageKey(mountPath, viewerId) {
+	return viewerId ? `pi-team-console.sidebar-groups:${JSON.stringify([mountPath, viewerId])}` : null;
+}
+
+export class SidebarGroupExpansion {
+	#storage;
+	#scope;
+	#savedOpen = new Set();
+	#filterKey = null;
+	#filterClosed = new Set();
+	#selected;
+	#selectedGroup;
+	#selectionCollapsed = false;
+
+	constructor(storage) {
+		this.#storage = storage;
+	}
+
+	sync(scope, selected, selectedGroup, filterKey) {
+		if (scope !== this.#scope) {
+			this.#scope = scope;
+			this.#savedOpen.clear();
+			this.#filterClosed.clear();
+			this.#selectionCollapsed = false;
+			try {
+				const saved = scope && JSON.parse(this.#storage.getItem(scope));
+				if (Array.isArray(saved)) this.#savedOpen = new Set(saved.filter((id) => typeof id === "string"));
+			} catch { /* Preferences are optional. */ }
+		}
+		if (filterKey !== this.#filterKey) {
+			this.#filterKey = filterKey;
+			this.#filterClosed.clear();
+		}
+		if (selected !== this.#selected || selectedGroup !== this.#selectedGroup) {
+			this.#selected = selected;
+			this.#selectedGroup = selectedGroup;
+			this.revealSelection();
+		}
+	}
+
+	revealSelection() {
+		this.#selectionCollapsed = false;
+		this.#filterClosed.delete(this.#selectedGroup);
+	}
+
+	isOpen(id) {
+		if (this.#filterKey !== null) return !this.#filterClosed.has(id);
+		return this.#savedOpen.has(id) || (id === this.#selectedGroup && !this.#selectionCollapsed);
+	}
+
+	toggle(id) {
+		const open = this.isOpen(id);
+		if (this.#filterKey !== null) {
+			// Search and filter toggles are temporary, including manual overrides.
+			if (open) this.#filterClosed.add(id);
+			else this.#filterClosed.delete(id);
+			return;
+		}
+		if (id === this.#selectedGroup) this.#selectionCollapsed = open;
+		if (open) this.#savedOpen.delete(id);
+		else this.#savedOpen.add(id);
+		try {
+			if (this.#scope) this.#storage.setItem(this.#scope, JSON.stringify([...this.#savedOpen]));
+		} catch { /* In-memory toggles still work. */ }
+	}
+}

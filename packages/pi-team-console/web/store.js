@@ -8,6 +8,8 @@ export const store = {
 	/** Server stats sources from the hub; empty when none are configured. */
 	stats: [],
 	teams: [],
+	/** Optional projected sidebar groups. Undefined keeps the legacy flat layout. */
+	teamLayout: undefined,
 	selected: localStorage.getItem("pi-team-console.selected") || null,
 	messages: [],
 	marks: [],
