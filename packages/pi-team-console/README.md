@@ -4,7 +4,7 @@ Team Console is an optional, sign-in-protected web interface for working with a
 team of Pi agents. See who is working or needs a decision, pick up conversations,
 and keep reviews and highlights on a board.
 
-![Team Console on a desktop: agent roster, provider meters, inline tool calls, and a merge review](docs/desktop.webp)
+![Team Console on desktop: expanded Engineering team, collapsed Machine Learning team, active watches, and a merge review](docs/desktop.webp)
 
 The **hub** serves the web app and stores chat history. It runs independently
 of Pi. The **bridge** is an opt-in extension that forwards session activity to
