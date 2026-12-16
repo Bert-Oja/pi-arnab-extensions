@@ -24,9 +24,14 @@ running yet. What you can see or do depends on [your account’s access](configu
 
 - **Sidebar**: pinned agents first. If the hub has
   [a team layout](configuration.md#optional-group-agents-in-the-sidebar), the
-  remaining team agents can appear in collapsible groups. Clicking a group
-  opens it; your choices are remembered in this browser. Otherwise, they
-  appear in a flat alphabetical list by alias. Registered agents use their
+  remaining team agents can appear in collapsible groups. Click a group title
+  to show or hide its other members; the lead's card stays visible and opens
+  their conversation without expanding the group. A pinned lead keeps their
+  full card under **Pinned** and gets a **Lead:** shortcut in the group when
+  other members match the filters. A muted lead stays under **Muted**. Filters apply
+  to the lead just as they do to other rows. Group expansion is remembered in
+  this browser. Without a layout, agents appear in a flat alphabetical list
+  by alias. Registered agents use their
   registry name and team tags. Unregistered sessions you can access appear
   under **Other sessions** (the default label is the workspace name).
   The grey line under the name also shows the agent's current model without its

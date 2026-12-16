@@ -38,7 +38,7 @@ test("omitted and empty layouts share legacy buckets but only the latter enables
 	assert.deepEqual(sidebarSections(rows, [], rows, null), { ...flat, groups: [] });
 });
 
-test("projected rows are unique and alphabetical with the lead first; numbers are scoped to each group", () => {
+test("projected rows are unique and the separate lead card does not contribute to peer counts or badges", () => {
 	const newMember: Agent = { key: "oriole", name: "Oriole", unread: 3 };
 	const second = { id: "meadow", label: "Meadow", memberKeys: [member.key, newMember.key] };
 	const rows = [member, newMember, lead, unmapped, scratch];
@@ -46,9 +46,10 @@ test("projected rows are unique and alphabetical with the lead first; numbers ar
 		{ ...grove, memberKeys: [member.key, lead.key, member.key, scratch.key, "absent"] }, second,
 	], rows, member.key);
 	assert.deepEqual(groups.map((group: { rows: Agent[]; needs: number; unread: boolean }) => [keys(group.rows), group.needs, group.unread]), [
-		[[lead.key, member.key], 1, true], [[newMember.key], 0, true],
+		[[member.key], 1, false], [[newMember.key], 0, true],
 	]);
-	assert.equal(groups[0].lead.alias, "Ruby");
+	assert.equal(groups[0].leadRow, lead);
+	assert.equal(groups[1].leadRow, undefined);
 	assert.deepEqual(keys(rest), [unmapped.key]);
 	assert.deepEqual(keys(other), [scratch.key]);
 	assert.equal(selectedGroup, grove.id);
@@ -59,7 +60,10 @@ test("a pinned lead keeps the byline but does not contribute a row, needs, or un
 	const rows = [{ ...member, flags: 0 }, pinnedLead];
 	const { groups, pinned, selectedGroup } = sidebarSections(rows, [grove], rows, lead.key);
 	assert.deepEqual(keys(groups[0].rows), [member.key]);
-	assert.equal(groups[0].lead, pinnedLead);
+	assert.equal(groups[0].leadRow, undefined);
+	assert.equal(groups[0].pinnedLead, pinnedLead);
+	assert.equal(sidebarSections([rows[0]], [grove], rows, null).groups[0].pinnedLead, undefined);
+	assert.deepEqual(sidebarSections([pinnedLead], [grove], rows, null).groups, [], "no group is needed for an already pinned lead alone");
 	assert.equal(groups[0].needs, 0);
 	assert.equal(groups[0].unread, false);
 	assert.deepEqual(keys(pinned), [lead.key]);
@@ -72,21 +76,51 @@ test("a muted or ACL-absent lead cannot appear in a byline; groups with no eligi
 	const onlyLead = { id: "hidden", label: "Hidden", leadKey: "invisible", memberKeys: ["invisible"] };
 	const { groups, muted, pinned } = sidebarSections(rows, [grove, onlyLead], rows, null);
 	assert.equal(groups.length, 1);
-	assert.equal(groups[0].lead, undefined);
+	assert.equal(groups[0].leadRow, undefined);
+	assert.equal(groups[0].pinnedLead, undefined);
 	assert.deepEqual(keys(muted), [lead.key]);
 	assert.deepEqual(pinned, []);
 	const absentLead = sidebarSections([member], [grove], [member], null);
-	assert.equal(absentLead.groups[0].lead, undefined);
+	assert.equal(absentLead.groups[0].leadRow, undefined);
+	assert.equal(absentLead.groups[0].pinnedLead, undefined);
 	assert.deepEqual(sidebarSections([mutedLead], [grove], rows, null).groups, []);
 });
 
-test("counts come only from filtered-in rows; a filtered-out lead stays a byline and keeps selection ownership", () => {
-	const { groups, selectedGroup } = sidebarSections([member], [grove], [member, lead], lead.key);
-	assert.deepEqual(keys(groups[0].rows), [member.key]);
-	assert.equal(groups[0].lead, lead);
-	assert.equal(groups[0].needs, 1);
-	assert.equal(groups[0].unread, false);
-	assert.equal(selectedGroup, grove.id);
+test("filters can show the lead alone or peers alone without changing peer selection ownership", () => {
+	const rows = [member, lead];
+	const peersOnly = sidebarSections([member], [grove], rows, lead.key);
+	assert.deepEqual(keys(peersOnly.groups[0].rows), [member.key]);
+	assert.equal(peersOnly.groups[0].leadRow, undefined);
+	assert.equal(peersOnly.groups[0].pinnedLead, undefined);
+	assert.equal(peersOnly.groups[0].needs, 1);
+	assert.equal(peersOnly.groups[0].unread, false);
+	assert.equal(peersOnly.selectedGroup, undefined);
+	const leadOnly = sidebarSections([lead], [grove], rows, member.key);
+	assert.equal(leadOnly.groups[0].leadRow, lead);
+	assert.deepEqual(leadOnly.groups[0].rows, []);
+	assert.equal(leadOnly.groups[0].unread, false);
+	assert.equal(leadOnly.selectedGroup, grove.id);
+});
+
+test("lead navigation leaves a group collapsed or open according to the existing preference", () => {
+	const { data, expansion } = setupExpansion();
+	const rows = [member, lead];
+	const select = (key: string) => {
+		const { selectedGroup } = sidebarSections(rows, [grove], rows, key);
+		expansion.sync(viewer, key, selectedGroup, null);
+	};
+	select(member.key);
+	assert.equal(expansion.isOpen(grove.id), true);
+	expansion.toggle(grove.id);
+	const collapsed = data.get(viewer);
+	select(lead.key);
+	expansion.revealSelection();
+	assert.equal(expansion.isOpen(grove.id), false);
+	assert.equal(data.get(viewer), collapsed);
+	expansion.toggle(grove.id);
+	select(member.key);
+	select(lead.key);
+	assert.equal(expansion.isOpen(grove.id), true);
 });
 
 test("new selections open their group without persisting; manual collapse survives a routine refresh", () => {
@@ -102,8 +136,8 @@ test("new selections open their group without persisting; manual collapse surviv
 	expansion.revealSelection();
 	assert.equal(expansion.isOpen(grove.id), true, "an explicit re-selection reveals the group");
 	expansion.toggle(grove.id);
-	expansion.sync(viewer, lead.key, grove.id, null);
-	assert.equal(expansion.isOpen(grove.id), true, "selecting a different member of the same group reveals it");
+	expansion.sync(viewer, "other-peer", grove.id, null);
+	assert.equal(expansion.isOpen(grove.id), true, "selecting a different peer in the same group reveals it");
 	expansion.sync(viewer, unmapped.key, undefined, null);
 	assert.equal(expansion.isOpen(grove.id), false);
 });

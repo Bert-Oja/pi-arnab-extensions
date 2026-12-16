@@ -16,27 +16,33 @@ export function sidebarSections(list, layout, agents, selected) {
 	const byKey = new Map(agents.map((a) => [a.key, a]));
 	const groupOf = new Map();
 	const groups = layout.map(({ id, label, leadKey, memberKeys }) => {
-		const lead = byKey.get(leadKey);
-		const group = { id, label, lead: lead?.muted ? undefined : lead, rows: [] };
+		const group = { id, label, leadKey, leadRow: undefined, pinnedLead: undefined, rows: [] };
 		// A row belongs to at most one group; the first projected group wins.
 		for (const key of memberKeys) if (!groupOf.has(key)) groupOf.set(key, group);
 		return group;
 	});
+	for (const a of sections.pinned) {
+		const group = groupOf.get(a.key);
+		if (!a.ephemeral && group?.leadKey === a.key) group.pinnedLead = a;
+	}
 	sections.rest = sections.rest.filter((a) => {
 		const group = groupOf.get(a.key);
 		if (!group) return true;
-		// The input is already sorted; keep that order except for the lead.
-		if (a.key === group.lead?.key) group.rows.unshift(a);
+		// Only peers go in the collapsible roster; the lead is already visible.
+		if (a.key === group.leadKey) group.leadRow = a;
 		else group.rows.push(a);
 		return false;
 	});
-	sections.groups = groups.filter(({ rows }) => rows.length > 0).map((group) => ({
+	sections.groups = groups.filter(({ rows, leadRow }) => leadRow || rows.length > 0).map((group) => ({
 		...group,
 		needs: group.rows.filter((a) => a.flags > 0).length,
 		unread: group.rows.some((a) => a.unread > 0),
 	}));
-	// Use the unfiltered ownership so a temporary filter cannot change selection state.
-	if (canGroup(byKey.get(selected))) sections.selectedGroup = groupOf.get(selected)?.id;
+	// Temporary filters do not change ownership. Only a selected peer needs revealing.
+	const selectedHome = groupOf.get(selected);
+	if (selectedHome && selected !== selectedHome.leadKey && canGroup(byKey.get(selected))) {
+		sections.selectedGroup = selectedHome.id;
+	}
 	return sections;
 }
 

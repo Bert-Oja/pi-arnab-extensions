@@ -92,12 +92,14 @@ so don't list an agent explicitly in more than one group. Otherwise, the first
 tags still work in the team filter. Unmatched registered agents go under **Other
 agents**; Scratch and unregistered sessions remain under **Other sessions**.
 
-Pins move the full row to **Pinned** without changing its group or lead label.
-Muted agents stay under **Muted**, even if pinned. A muted lead's name is omitted
-from the group header. Hidden agents contribute no rows, names, counts or badges.
-Use group labels that are suitable for anyone who can see a member. Empty groups
-are hidden. Group expansion is remembered in this browser for each Console user;
-search and filters reveal matches without changing that preference.
+An unpinned lead's card stays visible even when their group's other members are
+collapsed. Pins move the full row to **Pinned**; a pinned lead has a shortcut in
+the group if other members match the current filters. Muted agents stay under
+**Muted**, even if pinned, and a muted lead has no card or shortcut in the group. Hidden agents
+contribute no rows, names, counts or badges. Use group labels that are suitable
+for anyone who can see a member. Groups with no visible cards are hidden. Group
+expansion is remembered in this browser for each Console user; search and
+filters reveal matches without changing that preference.
 
 Send the hub `SIGHUP` (for a systemd installation, `systemctl --user reload
 pi-team-console`) to apply the file independently of `config.json`. An invalid

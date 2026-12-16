@@ -10,6 +10,8 @@ const label = (a) => a.alias || a.name;
 const $ = (id) => document.getElementById(id);
 const OTHER_TOGGLE = "[data-other-toggle]";
 const GROUP_TOGGLE = "[data-group-toggle]";
+const LEAD_CARD = "[data-group-lead]";
+const PINNED_LEAD = "[data-pinned-lead]";
 const groupExpansion = new SidebarGroupExpansion(localStorage);
 const mountPath = appUrl("./").pathname;
 let otherOpen = false;
@@ -56,7 +58,7 @@ function secondLine(a) {
 	return { text: a.idleSince ? `idle ${dur(a.idleSince)}` : "idle" };
 }
 
-function row(a) {
+function row(a, leadGroup) {
 	const line = secondLine(a);
 	const dot = a.waitingForInput ? "waiting" : a.state;
 	const displayName = esc(label(a));
@@ -65,6 +67,7 @@ function row(a) {
 	// An offline agent has no current model to show.
 	const model = a.state === "offline" ? "" : modelLabel(a.model);
 	const chips = [
+		leadGroup ? '<span class="chip team-lead-chip" title="Team lead">Lead</span>' : "",
 		a.access === "view" ? '<span class="chip" title="Read-only: you can view this agent but not message it">👁</span>' : "",
 		a.flags > 0 ? `<span class="chip flag">⚑ ${a.flags}</span>` : "",
 		a.highlights > 0 ? `<span class="chip star">★ ${a.highlights}</span>` : "",
@@ -75,7 +78,8 @@ function row(a) {
 		a.tasks > 0 ? `<span class="chip" title="${esc(titleFor(a, "tasks"))}">☑️ ${a.tasks}</span>` : "",
 	].join("");
 	const cls = ["agent", a.key === store.selected ? "sel" : "", a.flags > 0 ? "flagged" : a.highlights > 0 ? "starred" : "", a.pinned ? "pinned" : "", a.muted ? "muted" : ""].join(" ");
-	return `<div class="${cls}" data-key="${esc(a.key)}">
+	const leadAttrs = leadGroup ? ` data-group-lead="${esc(leadGroup)}" role="button" tabindex="0" aria-label="Open ${displayName}, team lead"${a.key === store.selected ? ' aria-current="true"' : ""}` : "";
+	return `<div class="${cls}" data-key="${esc(a.key)}"${leadAttrs}>
 		<span class="ctl"><span class="pin" title="${a.pinned ? "Unpin" : "Pin to top"}">📌</span><span class="mute" title="${a.muted ? "Unmute" : "Mute unread dots"}">🔕</span></span><div class="dot ${esc(dot)}" title="${a.waitingForInput ? "Waiting for input" : esc(a.state)}"></div>
 		<div class="agent-copy">${chips ? `<div class="chips">${chips}</div>` : ""}
 		<div class="agent-lines"><div class="alias${unread ? " unread" : ""}" title="${displayName}">${displayName}${unread ? '<span class="udot"></span>' : ""}</div>
@@ -83,17 +87,29 @@ function row(a) {
 }
 
 function groupSection(group, index, selectedGroup) {
-	const open = groupExpansion.isOpen(group.id);
-	const target = `team-group-rows-${index}`;
-	const title = esc(group.label);
-	const lead = group.lead ? `Lead: ${label(group.lead)}` : "";
-	const count = `${group.rows.length} ${group.rows.length === 1 ? "agent" : "agents"}`;
-	const accessibleName = [group.label, lead, count, group.needs > 0 ? `Needs you: ${group.needs}` : "", group.unread ? "Unread" : ""].filter(Boolean).join(", ");
-	return `<button type="button" class="team-group-toggle${group.id === selectedGroup ? " contains-selection" : ""}" data-group-toggle="${esc(group.id)}" aria-expanded="${open}" aria-controls="${target}" aria-label="${esc(accessibleName)}">
-		<span class="team-group-chevron" aria-hidden="true">${open ? "▾" : "▸"}</span>
-		<span><span class="team-group-title" title="${title}">${title}</span>${lead ? `<span class="team-group-lead" title="${esc(lead)}">${esc(lead)}</span>` : ""}</span>
-		<span class="team-group-meta" aria-hidden="true"><span class="team-group-count">${count}</span>${group.needs > 0 ? ` <span class="chip flag">⚑ ${group.needs}</span>` : ""}${group.unread ? ' <span class="team-group-unread">●</span>' : ""}</span>
-		</button><div class="team-group-rows" id="${target}"${open ? "" : " hidden"}>${open ? group.rows.map(row).join("") : ""}</div>`;
+	const { id, label: name, leadRow, pinnedLead, rows, needs, unread } = group;
+	const title = esc(name);
+	const groupId = esc(id);
+	let heading = `<div class="team-group-heading"><span class="team-group-title" title="${title}">${title}</span></div>`;
+	let peers = "";
+	if (rows.length) {
+		const open = groupExpansion.isOpen(id);
+		const target = `team-group-rows-${index}`;
+		const count = `${rows.length}${leadRow || pinnedLead ? " more" : ""} ${rows.length === 1 ? "agent" : "agents"}`;
+		const accessibleName = [name, count, needs > 0 ? `Needs you: ${needs}` : "", unread ? "Unread" : ""].filter(Boolean).join(", ");
+		heading = `<button type="button" class="team-group-toggle${id === selectedGroup ? " contains-selection" : ""}" data-group-toggle="${groupId}" aria-expanded="${open}" aria-controls="${target}" aria-label="${esc(accessibleName)}">
+			<span class="team-group-chevron" aria-hidden="true">${open ? "▾" : "▸"}</span>
+			<span class="team-group-title" title="${title}">${title}</span>
+			<span class="team-group-meta" aria-hidden="true"><span class="team-group-count">${count}</span>${needs > 0 ? ` <span class="chip flag">⚑ ${needs}</span>` : ""}${unread ? ' <span class="team-group-unread">●</span>' : ""}</span>
+		</button>`;
+		peers = `<div class="team-group-rows" id="${target}"${open ? "" : " hidden"}>${open ? rows.map((a) => row(a)).join("") : ""}</div>`;
+	}
+	let lead = leadRow ? row(leadRow, id) : "";
+	if (pinnedLead) {
+		const leadText = `Lead: ${label(pinnedLead)}`;
+		lead = `<button type="button" class="team-group-lead" title="${esc(leadText)}" data-pinned-lead="${groupId}" data-lead-key="${esc(pinnedLead.key)}"${pinnedLead.key === store.selected ? ' aria-current="true"' : ""}>${esc(leadText)}</button>`;
+	}
+	return `<div class="team-group" data-team-group="${groupId}">${heading}${lead}${peers}</div>`;
 }
 
 export function renderSidebar() {
@@ -104,32 +120,37 @@ export function renderSidebar() {
 	groupExpansion.sync(groups ? groupStorageKey(mountPath, store.user?.id) : null,
 		groups ? store.selected : null, selectedGroup, groups ? groupFilterKey(store.filters) : null);
 	let html = "";
-	if (pinned.length) html += `<div class="section">Pinned</div>${pinned.map(row).join("")}`;
+	if (pinned.length) html += `<div class="section">Pinned</div>${pinned.map((a) => row(a)).join("")}`;
 	if (groups) {
 		html += groups.map((group, index) => groupSection(group, index, selectedGroup)).join("");
-		if (rest.length) html += '<div class="section">Other agents</div>' + rest.map(row).join("");
-	} else if (rest.length) html += (pinned.length ? '<div class="section">Agents</div>' : "") + rest.map(row).join("");
+		if (rest.length) html += '<div class="section">Other agents</div>' + rest.map((a) => row(a)).join("");
+	} else if (rest.length) html += (pinned.length ? '<div class="section">Agents</div>' : "") + rest.map((a) => row(a)).join("");
 	if (other.length) {
 		const { team, needs, unread, q } = store.filters;
 		const keepOpen = team !== "All" || needs || unread || q.trim() !== "" || other.some(selectedSession);
 		const open = otherOpen || keepOpen;
 		html += `<div class="section mutedhead" data-other-toggle role="button" tabindex="0" aria-expanded="${open}" aria-controls="other-sessions" aria-disabled="${keepOpen}"><span aria-hidden="true">${open ? "▾" : "▸"}</span> Other sessions · ${other.length}</div>` +
-			`<div id="other-sessions"${open ? "" : " hidden"}>${open ? other.map(row).join("") : ""}</div>`;
+			`<div id="other-sessions"${open ? "" : " hidden"}>${open ? other.map((a) => row(a)).join("") : ""}</div>`;
 	}
 	if (muted.length) {
 		const flags = muted.reduce((n, a) => n + (a.flags > 0 ? 1 : 0), 0);
 		const open = store.mutedOpen || store.filters.needs || store.filters.q.trim() !== "" || muted.some((a) => a.key === store.selected);
 		const badge = flags > 0 ? ` <span class="chip flag">⚑ ${flags}</span>` : "";
-		html += `<div class="section mutedhead" data-muted-toggle="1">${open ? "▾" : "▸"} Muted · ${muted.length}${badge}</div>${open ? muted.map(row).join("") : ""}`;
+		html += `<div class="section mutedhead" data-muted-toggle="1">${open ? "▾" : "▸"} Muted · ${muted.length}${badge}</div>${open ? muted.map((a) => row(a)).join("") : ""}`;
 	}
 	const agentlist = $("agentlist");
 	const otherFocused = document.activeElement?.matches(OTHER_TOGGLE);
-	const focusedGroup = document.activeElement?.closest(GROUP_TOGGLE)?.dataset.groupToggle;
+	const focus = document.activeElement;
+	const focusedGroup = focus?.closest(GROUP_TOGGLE)?.dataset.groupToggle;
+	const focusedLead = focus?.dataset.groupLead ?? focus?.dataset.pinnedLead;
 	agentlist.innerHTML = html || '<div class="empty">No agents match these filters.</div>';
 	fitChips(agentlist);
 	if (otherFocused) agentlist.querySelector(OTHER_TOGGLE)?.focus({ preventScroll: true });
-	if (focusedGroup !== undefined) {
-		Array.from(agentlist.querySelectorAll(GROUP_TOGGLE)).find((button) => button.dataset.groupToggle === focusedGroup)?.focus({ preventScroll: true });
+	if (focusedGroup !== undefined || focusedLead !== undefined) {
+		const teamGroup = Array.from(agentlist.querySelectorAll("[data-team-group]")).find((el) => el.dataset.teamGroup === (focusedGroup ?? focusedLead));
+		const toggle = teamGroup?.querySelector(GROUP_TOGGLE);
+		const lead = teamGroup?.querySelector(`${LEAD_CARD}, ${PINNED_LEAD}`);
+		(focusedGroup !== undefined ? toggle ?? lead : lead ?? toggle)?.focus({ preventScroll: true });
 	}
 	$("count").textContent = `${list.length} of ${store.agents.length} agents`;
 
@@ -163,7 +184,7 @@ export function initSidebar() {
 		renderSidebar();
 	});
 	$("sidebar").addEventListener("keydown", (e) => {
-		const toggle = e.target.closest(OTHER_TOGGLE);
+		const toggle = e.target.closest(`${OTHER_TOGGLE}, ${LEAD_CARD}`);
 		if (toggle && (e.key === "Enter" || e.key === " ")) {
 			e.preventDefault();
 			toggle.click();
@@ -181,6 +202,8 @@ export function initSidebar() {
 			otherOpen = !otherOpen;
 			return renderSidebar();
 		}
+		const pinnedLead = e.target.closest(PINNED_LEAD);
+		if (pinnedLead) return selectAgent(pinnedLead.dataset.leadKey);
 		const team = e.target.closest("[data-team]");
 		if (team) {
 			store.filters.team = team.dataset.team;
