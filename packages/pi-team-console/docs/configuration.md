@@ -156,8 +156,9 @@ sets the built-in defaults for a multi-user Console.
 The most specific grant wins: the agent's own id, then its teams (several
 matching teams give the highest level, so one more team never removes access),
 then the user's grant for the class (`agents`: agents in the team registry),
-then `access.default`, then the built-in default. Agents are named by team agent
-id, as listed by `team_list_agents`; teams by team name (lower case). For
+then `access.default`, then the built-in default. Keys in `agent` are persistent
+registry UUIDs (`agent_id` from `team_list_agents`), not Pi session IDs. Keys in
+`teams` are lowercase team names. For
 unregistered sessions, the `ephemeral` class defaults to `chat` on a single-user
 console and `none` on a multi-user console. Grant it to individual users via
 `access.users.<id>.ephemeral`, or set `access.default.ephemeral`.

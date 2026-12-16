@@ -20,8 +20,11 @@ pi install git:github.com/hirak99/pi-arnab-extensions@main
 > **Want the web interface shown above?** The default install does not start
 > the Team Console hub or load its Pi bridge. If you're an agent setting this
 > up for someone, ask whether they want the web interface. If they do, follow
-> the [Team Console setup guide](packages/pi-team-console/README.md#setup) and
-> enable the bridge only for the sessions they want connected.
+> the [Team Console setup guide](packages/pi-team-console/README.md#setup).
+> For a personal setup, load the bridge by default for their Pi sessions and
+> start with one Console account and no access rules. Registered agents and
+> eligible connected sessions are visible without an allowlist. You can
+> [limit access later](packages/pi-team-console/docs/configuration.md#access-who-may-see-and-talk-to-which-agent).
 
 Start Pi in your first agent's working directory and ask it to register with a name and responsibilities, for example:
 

@@ -13,8 +13,10 @@ the same OS account. The separate `team_*` tools work without either one.
 
 ## Setup
 
-Use an existing Pi installation and a checkout of this repository. See
-[Install and run the extensions](../../docs/installation.md) for the suite setup.
+Use an existing Pi installation, Node.js 22.19 or newer, and a checkout of this
+repository. See [Install and run the extensions](../../docs/installation.md) for
+the suite setup. For your first, personal Console, keep one login and leave
+`access` unset. No agent allowlist is needed.
 
 ### 1. Start the hub
 
@@ -30,34 +32,47 @@ npm install
 (mode `0600`). Open `http://127.0.0.1:8787/` and sign in. Use the local binary
 above, not a bare `npx pi-team-console`: the package is private.
 
-To add a user or change a password, use
-`./node_modules/.bin/pi-team-console add-user reviewer --name Reviewer`.
-Review the [access defaults](docs/configuration.md#access-who-may-see-and-talk-to-which-agent)
-before adding users. If the hub is already running, [reload its configuration](docs/configuration.md#config-file-and-reloads)
-to apply the changes. The `init` and `add-user` commands accept `--password-stdin`
-for scripting. Passwords need at least 10 characters and are stored as scrypt hashes.
+The `init` command accepts `--password-stdin` for scripting. Passwords need at
+least 10 characters and are stored as scrypt hashes. If you want the command on
+your PATH, use `npm link --workspace=pi-team-console`.
 
-Equivalent npm scripts: `npm run init --workspace=pi-team-console -- --user operator`,
-`npm run add-user --workspace=pi-team-console -- reviewer`, and
-`npm run serve --workspace=pi-team-console`. If you want a bare command on your
-PATH, use `npm link --workspace=pi-team-console`.
+<a name="2-load-the-bridge-in-pi"></a>
 
-### 2. Load the bridge in Pi
+### 2. Connect your Pi sessions
 
-From the repository root, open a new interactive session:
+For a personal setup, add the absolute path to
+`packages/pi-team-console/src/bridge/index.ts` to the existing `extensions`
+array in `~/.pi/agent/settings.json` (create the array if needed; keep the other
+settings). This loads the bridge in new Pi sessions. In an existing **idle**
+session, run `/reload`, then `/web status` to verify the connection. Leave busy
+sessions alone until they are idle. To try the bridge in just one new session
+instead, run this from the repository root:
 
 ```bash
 pi -e "$PWD/packages/pi-team-console/src/bridge/index.ts"
 ```
 
-Run `/web status` in Pi to check the connection. Unregistered sessions that your
-account can see appear in **Other sessions**. To load the bridge by default,
-add its absolute path to `extensions` in `~/.pi/agent/settings.json`, then start
-a fresh Pi session or run `/reload` in an idle one. Top-level TUI and RPC
-sessions with the bridge loaded connect when the hub is configured.
+With one login and no access rules, you can see all agents in the hub's team
+registry, including offline agents. Connected, unregistered Pi sessions are
+listed under **Other sessions**; expand that section to see them. Only top-level
+TUI and RPC sessions with the bridge loaded connect, not subagents or print/JSON
+runs. Chat from before the bridge was loaded is not imported. If an expected
+agent is missing, check `/web status`, then follow
+[bridge troubleshooting](docs/deployment.md#troubleshoot-the-bridge).
 
 Stop a foreground hub with `Ctrl+C` and rerun `serve` to restart it. For
-unattended startup or connection problems, see [Deployment](docs/deployment.md).
+unattended startup, see [Deployment](docs/deployment.md).
+
+### Later: add another user or limit access
+
+Use `./node_modules/.bin/pi-team-console add-user reviewer --name Reviewer` to
+add a user or reset a password (`--password-stdin` works here too). Before
+[reloading the hub's configuration](docs/configuration.md#config-file-and-reloads),
+set the new user's [access rules](docs/configuration.md#access-who-may-see-and-talk-to-which-agent)
+if they should not be able to chat with all registered agents. Adding a second
+user also hides **Other sessions** for users without an explicit `ephemeral`
+grant. To keep seeing them yourself, set `access.users.operator.ephemeral` to
+`"chat"` using your actual operator ID, not a grant for everyone.
 
 ## Guides
 

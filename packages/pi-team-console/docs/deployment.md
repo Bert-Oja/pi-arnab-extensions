@@ -236,9 +236,15 @@ of deleting the bindings.
 Run `/web status` in Pi. An unknown `/web` command means the bridge isn't loaded.
 If it reports that it's waiting for the hub, check that both run on the same
 machine under the same OS user and use the same `PI_TEAM_CONSOLE_DIR` override,
-if any. If it says it's connected but **Other sessions** is missing, check that
-both the hub and bridge are up to date and the signed-in user has
-[ephemeral access](configuration.md#access-who-may-see-and-talk-to-which-agent).
+if any. If a registered agent is missing or appears under **Other sessions**,
+check that the hub and the agents use the same team registry (`PI_TEAM_DIR`, or
+`~/.pi/agentic-team/` by default), and that the registration belongs to the
+current Pi session.
+
+If the bridge is connected but **Other sessions** is missing, check the search
+and sidebar filters. The section is shown only when there are matching visible
+unregistered sessions. Check [ephemeral access](configuration.md#access-who-may-see-and-talk-to-which-agent)
+for the signed-in user, especially after adding a second login.
 
 Child sessions (including subagents) and print/JSON runs don't connect. Use
 `PI_TEAM_CONSOLE=off` to opt a process out of both the bridge and Console history.
