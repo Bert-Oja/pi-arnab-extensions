@@ -20,7 +20,7 @@ host and OS account; only the browser endpoint should be reachable remotely.
 ## Running the hub as a service
 
 On Linux with systemd, create `~/.config/systemd/user/pi-team-console.service`.
-Substitute the absolute paths to Node.js 22 or newer and your checkout. If you
+Substitute the absolute paths to Node.js 22.19 or newer and your checkout. If you
 use a custom config directory, also set `Environment=PI_TEAM_CONSOLE_DIR=/absolute/path/to/config-dir`
 in `[Service]`.
 
@@ -50,6 +50,67 @@ to check it and `systemctl --user restart pi-team-console.service` to restart it
 For startup before login, also enable lingering with `loginctl enable-linger "$USER"`
 (this may require administrator approval). The unit starts only the hub, not Pi
 agents or a public tunnel. Agents with the bridge reconnect when the hub returns.
+
+### macOS LaunchAgent
+
+Save this as `~/Library/LaunchAgents/com.example.pi-team-console.plist`. Replace
+both checkout paths, the path to Node.js 22.19 or newer, and `/Users/you` in both
+log paths with your actual absolute paths. In the plist, use literal paths,
+not `~` or `$HOME`. If you change the label, update the filename and commands
+below to match. A LaunchAgent runs while you are logged in, not before login.
+Keep `PATH` usable for the sessions the hub launches.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.example.pi-team-console</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/absolute/path/to/node</string>
+    <string>--experimental-strip-types</string>
+    <string>--disable-warning=ExperimentalWarning</string>
+    <string>/absolute/path/to/pi-arnab-extensions/packages/pi-team-console/src/cli.ts</string>
+    <string>serve</string>
+  </array>
+  <key>WorkingDirectory</key><string>/absolute/path/to/pi-arnab-extensions</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>StandardOutPath</key><string>/Users/you/Library/Logs/pi-team-console/hub.log</string>
+  <key>StandardErrorPath</key><string>/Users/you/Library/Logs/pi-team-console/hub.err.log</string>
+</dict>
+</plist>
+```
+
+Stop any foreground hub before loading the service so they do not compete for
+its port and socket. Create the directory referenced by both log paths, check
+the plist, and load the agent:
+
+```bash
+mkdir -p -m 700 "$HOME/Library/Logs/pi-team-console"
+plutil -lint "$HOME/Library/LaunchAgents/com.example.pi-team-console.plist"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.example.pi-team-console.plist"
+```
+
+Use `launchctl print "gui/$(id -u)/com.example.pi-team-console"` to check it and
+`launchctl kickstart -k "gui/$(id -u)/com.example.pi-team-console"` to restart it.
+For [settings that support reload](configuration.md#config-file-and-reloads),
+run `launchctl kill SIGHUP "gui/$(id -u)/com.example.pi-team-console"` so only this
+hub receives the signal. Changes to host, port, base path, or secure mode need
+a restart. To unload it, use
+`launchctl bootout "gui/$(id -u)/com.example.pi-team-console"`; to prevent it
+from loading at the next login, also remove the plist.
+
+For browser session controls, use `command -v tmux` to find your installed tmux
+and set `sessionControls.tmuxPath` to its absolute path. If the hub cannot find
+Pi on its `PATH` or in `~/.local/bin/pi`, set `sessionControls.piPath` to an
+absolute Pi executable. Use profile directories trusted by Pi to avoid startup
+prompts that the browser chat cannot answer.
 
 ## Serve below a path with Tailscale
 
