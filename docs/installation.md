@@ -51,8 +51,8 @@ interface loads by default, and `team_*` is available without either one.
 The [Team Console setup guide](../packages/pi-team-console/README.md#setup)
 walks through starting the hub, loading the Pi bridge, and checking the connection
 with `/web status`. The hub and bridges run on the same host under the same OS
-account. Read the Console's access and public-serving guidance before enabling
-remote access.
+account. Before enabling remote access, read the [access rules](../packages/pi-team-console/docs/configuration.md#access-who-may-see-and-talk-to-which-agent)
+and [deployment guide](../packages/pi-team-console/docs/deployment.md).
 
 ### Discord Remote
 

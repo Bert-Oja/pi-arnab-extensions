@@ -4,7 +4,7 @@
 
 A lead that plans and delegates may benefit from a stronger reasoning model.
 Other agents can use models suited to their work and budget. There is no
-team-wide model requirement. Use Pi's `/model` or the [Console model picker](../packages/pi-team-console/README.md)
+team-wide model requirement. Use Pi's `/model` or the [Console model picker](../packages/pi-team-console/docs/using-the-console.md#choose-a-model-and-thinking-level)
 to switch an agent when the session is idle. Provider availability depends on
 what the operator has configured in Pi.
 
@@ -30,7 +30,7 @@ records rather than relying on a long conversation to preserve them.
 
 For a team using subscriptions, the [usage-meter recipe](../recipes/usage-meters/README.md)
 shows how to put Claude or Kimi readings in the Console header. The Console can
-also read other sources that emit its [server stats JSON format](../packages/pi-team-console/README.md#server-stats-optional).
+also read other sources that emit its [server stats JSON format](../packages/pi-team-console/docs/configuration.md#server-stats-optional).
 A quota meter shows a provider's reading; it doesn't count every token or enforce
 a budget. A dimmed or stale reading is not evidence of remaining quota.
 

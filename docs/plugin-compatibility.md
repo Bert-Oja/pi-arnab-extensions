@@ -19,7 +19,7 @@ pi install npm:@tintinweb/pi-tasks
 
 The subagent display depends on the events and fields the plugin emits. The
 task display depends on a compatible session file. For details, see
-[What you see](../packages/pi-team-console/README.md#what-you-see). Ordinary Pi
+[Read agent status](../packages/pi-team-console/docs/using-the-console.md#read-agent-status). Ordinary Pi
 tool extensions, such as web access, can be useful alongside these even when
 they have no dedicated Console display. Install and test permission, provider,
 or other workflow plugins separately rather than assuming a custom UI is
@@ -33,6 +33,6 @@ local Pi TUI, or use **Terminal → Take keyboard** on an eligible connected tmu
 session. Terminal access requires `chat` access and exposes the **unredacted**
 current pane; do not grant it to someone who should only read chat. RPC,
 non-tmux, and offline sessions do not have this terminal view. See
-[Use the Pi terminal](../packages/pi-team-console/README.md#use-the-pi-terminal)
+[Use the Pi terminal](../packages/pi-team-console/docs/using-the-console.md#use-the-pi-terminal)
 for requirements. A custom UI that does not emit Pi's prompt events may not
 show the waiting indicator.

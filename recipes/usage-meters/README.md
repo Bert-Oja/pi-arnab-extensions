@@ -9,8 +9,7 @@ stdlib-only scripts; use the one for the subscription you have.
 | `claude-usage-meters.py` | the text of Claude Code's `/usage` screen (`claude -p /usage`) | the `claude` CLI, logged in with your subscription |
 | `kimi-usage-meters.py` | Kimi's coding usage endpoint, with the key fetched from Pi at run time (`pi auth print-api-key --provider kimi-coding`) | Pi logged in to the `kimi-coding` provider |
 
-Both print the console's meters JSON (format: "Server stats" in
-[`packages/pi-team-console/README.md`](../../packages/pi-team-console/README.md)) and
+Both print the Console's [server stats JSON](../../packages/pi-team-console/docs/configuration.md#server-stats-optional) and
 accept `--input FILE` to parse a saved answer instead of calling out. The weekly limit is
 marked `primary`, so it is the one the pinned chip shows.
 

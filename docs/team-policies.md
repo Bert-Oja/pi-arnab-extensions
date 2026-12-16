@@ -31,7 +31,7 @@ or wake an idle one; do not send a reply just to confirm receipt.
 Team tags are for discovery, broadcasts, and Console filters. They do **not**
 restrict which agents can message each other. Put role boundaries in duties and
 prompts, and rely on OS-level separation if you need an actual isolation
-boundary. The [Console's access rules](../packages/pi-team-console/README.md#access-who-may-see-and-talk-to-which-agent)
+boundary. The [Console's access rules](../packages/pi-team-console/docs/configuration.md#access-who-may-see-and-talk-to-which-agent)
 control what **signed-in people** can see or do in the browser; they do not
 restrict agent-to-agent messaging or grant agents permission to deploy.
 

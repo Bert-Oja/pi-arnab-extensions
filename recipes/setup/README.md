@@ -25,7 +25,7 @@ With Team Console installed and configured, top-level TUI and RPC sessions
 can be recorded by the hub even when they aren't team agents. For unregistered
 sessions, the default is 24 hours of retention after disconnect, longer if pinned.
 Use `PI_TEAM_CONSOLE=off pi` for a session that should not connect. See
-[Team Console access and retention](../../packages/pi-team-console/README.md#unregistered-session-visibility-and-retention).
+[Team Console access and retention](../../packages/pi-team-console/docs/configuration.md#unregistered-session-visibility-and-retention).
 
 ## Conventions
 
