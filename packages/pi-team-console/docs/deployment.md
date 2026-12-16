@@ -20,7 +20,7 @@ host and OS account; only the browser endpoint should be reachable remotely.
 ## Running the hub as a service
 
 On Linux with systemd, create `~/.config/systemd/user/pi-team-console.service`.
-Substitute the absolute paths to Node.js 22 or newer and your checkout. If you
+Substitute the absolute paths to Node.js 22.19 or newer and your checkout. If you
 use a custom config directory, also set `Environment=PI_TEAM_CONSOLE_DIR=/absolute/path/to/config-dir`
 in `[Service]`.
 
@@ -51,10 +51,14 @@ For startup before login, also enable lingering with `loginctl enable-linger "$U
 (this may require administrator approval). The unit starts only the hub, not Pi
 agents or a public tunnel. Agents with the bridge reconnect when the hub returns.
 
-On macOS, use a LaunchAgent in `~/Library/LaunchAgents` (substitute your label,
-the absolute Node.js 22 or newer path, and your checkout). A LaunchAgent runs
-while you are logged in, not before login. Keep `PATH` usable for the sessions
-the hub launches; the tmux and pi paths are set separately in config.
+### macOS LaunchAgent
+
+Save this as `~/Library/LaunchAgents/com.example.pi-team-console.plist`. Replace
+both checkout paths, the path to Node.js 22.19 or newer, and `/Users/you` in both
+log paths with your actual absolute paths. In the plist, use literal paths,
+not `~` or `$HOME`. If you change the label, update the filename and commands
+below to match. A LaunchAgent runs while you are logged in, not before login.
+Keep `PATH` usable for the sessions the hub launches.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -83,23 +87,30 @@ the hub launches; the tmux and pi paths are set separately in config.
 </plist>
 ```
 
-Create the log directory first, then load the agent:
+Stop any foreground hub before loading the service so they do not compete for
+its port and socket. Create the directory referenced by both log paths, check
+the plist, and load the agent:
 
 ```bash
-mkdir -p ~/Library/Logs/pi-team-console
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.pi-team-console.plist
+mkdir -p -m 700 "$HOME/Library/Logs/pi-team-console"
+plutil -lint "$HOME/Library/LaunchAgents/com.example.pi-team-console.plist"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.example.pi-team-console.plist"
 ```
 
-Use `launchctl print gui/$(id -u)/com.example.pi-team-console` to check it and
-`launchctl kickstart -k gui/$(id -u)/com.example.pi-team-console` to restart it.
-Apply a config change with `kill -HUP $(pgrep -f 'pi-team-console/src/cli.ts serve')`.
-To remove it: `launchctl bootout gui/$(id -u)/com.example.pi-team-console`.
+Use `launchctl print "gui/$(id -u)/com.example.pi-team-console"` to check it and
+`launchctl kickstart -k "gui/$(id -u)/com.example.pi-team-console"` to restart it.
+For [settings that support reload](configuration.md#config-file-and-reloads),
+run `launchctl kill SIGHUP "gui/$(id -u)/com.example.pi-team-console"` so only this
+hub receives the signal. Changes to host, port, base path, or secure mode need
+a restart. To unload it, use
+`launchctl bootout "gui/$(id -u)/com.example.pi-team-console"`; to prevent it
+from loading at the next login, also remove the plist.
 
-For starting and closing sessions from the browser on macOS, set
-`sessionControls.tmuxPath` to the Homebrew tmux (normally `/opt/homebrew/bin/tmux`)
-and `sessionControls.piPath` to an absolute Pi executable; the defaults assume
-Linux. Fixed profile directories must be trusted by Pi so its startup does not
-wait on a trust prompt that the browser cannot answer.
+For browser session controls, use `command -v tmux` to find your installed tmux
+and set `sessionControls.tmuxPath` to its absolute path. If the hub cannot find
+Pi on its `PATH` or in `~/.local/bin/pi`, set `sessionControls.piPath` to an
+absolute Pi executable. Use profile directories trusted by Pi to avoid startup
+prompts that the browser chat cannot answer.
 
 ## Serve below a path with Tailscale
 
