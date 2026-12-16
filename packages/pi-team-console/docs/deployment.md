@@ -51,6 +51,56 @@ For startup before login, also enable lingering with `loginctl enable-linger "$U
 (this may require administrator approval). The unit starts only the hub, not Pi
 agents or a public tunnel. Agents with the bridge reconnect when the hub returns.
 
+On macOS, use a LaunchAgent in `~/Library/LaunchAgents` (substitute your label,
+the absolute Node.js 22 or newer path, and your checkout). A LaunchAgent runs
+while you are logged in, not before login. Keep `PATH` usable for the sessions
+the hub launches; the tmux and pi paths are set separately in config.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.example.pi-team-console</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/absolute/path/to/node</string>
+    <string>--experimental-strip-types</string>
+    <string>--disable-warning=ExperimentalWarning</string>
+    <string>/absolute/path/to/pi-arnab-extensions/packages/pi-team-console/src/cli.ts</string>
+    <string>serve</string>
+  </array>
+  <key>WorkingDirectory</key><string>/absolute/path/to/pi-arnab-extensions</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>StandardOutPath</key><string>/Users/you/Library/Logs/pi-team-console/hub.log</string>
+  <key>StandardErrorPath</key><string>/Users/you/Library/Logs/pi-team-console/hub.err.log</string>
+</dict>
+</plist>
+```
+
+Create the log directory first, then load the agent:
+
+```bash
+mkdir -p ~/Library/Logs/pi-team-console
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.pi-team-console.plist
+```
+
+Use `launchctl print gui/$(id -u)/com.example.pi-team-console` to check it and
+`launchctl kickstart -k gui/$(id -u)/com.example.pi-team-console` to restart it.
+Apply a config change with `kill -HUP $(pgrep -f 'pi-team-console/src/cli.ts serve')`.
+To remove it: `launchctl bootout gui/$(id -u)/com.example.pi-team-console`.
+
+For starting and closing sessions from the browser on macOS, set
+`sessionControls.tmuxPath` to the Homebrew tmux (normally `/opt/homebrew/bin/tmux`)
+and `sessionControls.piPath` to an absolute Pi executable; the defaults assume
+Linux. Fixed profile directories must be trusted by Pi so its startup does not
+wait on a trust prompt that the browser cannot answer.
+
 ## Serve below a path with Tailscale
 
 Keep the hub on loopback behind a trusted HTTPS proxy and set `server.secure`
