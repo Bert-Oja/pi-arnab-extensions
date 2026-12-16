@@ -215,7 +215,8 @@ close sessions. `view` does not grant either control. Give ephemeral `chat` only
 to trusted users: Pi runs as the hub's OS account, and the usual ephemeral ACL
 applies to the new session, not just to the person who started it.
 
-**New session → Scratch** creates an empty, owner-only directory at
+Choose **+ (New session)** beside the sidebar search, then **Scratch → Start**
+to create an empty, owner-only directory at
 `~/pi-scratch/<session-id>/` on the hub host. It shows up as `Scratch · a1b2c3d`
 using a short prefix that grows if needed to distinguish it from another Scratch
 session. The workspace and history still use the full session ID. It is a working

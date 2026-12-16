@@ -247,7 +247,7 @@ run as the hub’s OS account, not in a sandbox. See [Starting and closing sessi
 for what the controls do, and [Deployment](deployment.md#launch-requirements-and-troubleshooting)
 for the host requirements.
 
-By default, **New session → Scratch** creates a private workspace under
+By default, **+ (New session) → Scratch → Start** creates a private workspace under
 `~/pi-scratch/<session-id>/`. To change the root for future workspaces,
 add this to `config.json` and reload the hub:
 
