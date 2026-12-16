@@ -120,7 +120,6 @@ aside { grid-column:1; grid-row:2 / -1; background:var(--panel); border-right:1p
 .team-group-unread { color:var(--accent); font-size:11px; }
 .team-group-rows > .agent, .team-group > .agent { padding-left:12px; }
 .team-group > .agent { padding-top:5px; }
-.team-group .agent.sel:not(.flagged, .starred) { border-left-color:transparent; }
 .chip.team-lead-chip { color:var(--accent); border-color:var(--accent); }
 .empty { padding:18px 14px; color:var(--muted); font-size:13px; }
 .dot { width:10px; height:10px; border-radius:50%; margin-top:6px; background:var(--off); }
