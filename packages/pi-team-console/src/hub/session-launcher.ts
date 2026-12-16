@@ -125,13 +125,20 @@ export async function launchSession({ paths, settings, profile, key, authorized 
 		socketExists = false;
 	}
 	if (socketExists) {
-		let stdout: string;
+		let stdout = "";
 		try {
 			({ stdout } = await run(tmuxPath, [...tmux, "list-sessions", "-F", "#{session_name}"], { ...COMMAND_OPTIONS, env }));
-		} catch {
-			throw new SessionLaunchError("The session launcher socket could not be queried. Check the host before retrying.");
+		} catch (error) {
+			const stderr = String((error as { stderr?: unknown }).stderr ?? "");
+			// tmux leaves its socket file behind when the server exits without
+			// cleanup (a machine restart, for example). A later new-session
+			// replaces it, so an absent server is not a launch failure.
+			if (!stderr.includes("no server running")) {
+				throw new SessionLaunchError("The session launcher socket could not be queried. Check the host before retrying.");
+			}
 		}
-		if (stdout.trim().split("\n").length >= maxSessions) throw new SessionLaunchError("The console's running session limit has been reached.");
+		const sessions = stdout.trim() ? stdout.trim().split("\n") : [];
+		if (sessions.length >= maxSessions) throw new SessionLaunchError("The console's running session limit has been reached.");
 	}
 	if (!authorized()) throw new SessionLaunchError("Permission to start sessions changed.");
 	const cwd = fixedCwd ?? await createScratch(root, key, authorized);
