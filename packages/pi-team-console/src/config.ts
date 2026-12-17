@@ -88,6 +88,7 @@ export interface ConsoleConfig {
 	sessionControls?: SessionControlsConfig;
 	/** Explicitly approved roster-wide maintenance operators. Still subject to agent chat ACLs. */
 	reloadOperators?: string[];
+	layoutEditors?: string[];
 	history: { maxMessagesPerAgent: number };
 	/** Server stats shown to every user; see the README. Empty by default. */
 	serverStats: { sources: StatSourceConfig[] };
@@ -276,12 +277,17 @@ export function parseConfig(raw: unknown): ConsoleConfig {
 		throw error;
 	}
 	const sessionControls = parseSessionControls(raw.sessionControls, users);
-	const reloadOperators = raw.reloadOperators;
-	if (reloadOperators !== undefined && (!Array.isArray(reloadOperators) || reloadOperators.length > 128 ||
-		reloadOperators.some((id) => typeof id !== "string" || !Object.hasOwn(users, id)))) {
-		throw new ConfigError("reloadOperators must list configured Console user IDs (at most 128)");
+	const reloadOperators = parseUserAllowlist("reloadOperators", raw.reloadOperators, users);
+	const layoutEditors = parseUserAllowlist("layoutEditors", raw.layoutEditors, users);
+	return { server: { name: name.trim(), host: host.trim(), port, basePath, secure, ...(publicUrl ? { publicUrl } : {}) }, ...(oauth ? { oauth } : {}), users, access, ...(sessionControls ? { sessionControls } : {}), ...(reloadOperators ? { reloadOperators } : {}), ...(layoutEditors ? { layoutEditors } : {}), history: { maxMessagesPerAgent: max }, serverStats: parseServerStats(raw.serverStats), push: parsePush(raw.push), toolDetails: parseToolDetails(raw.toolDetails), messageDetails: parseSwitch("messageDetails", raw.messageDetails, DEFAULT_CONFIG.messageDetails) };
+}
+
+function parseUserAllowlist(field: string, raw: unknown, users: Record<string, ConsoleUser>): string[] | undefined {
+	if (raw === undefined) return undefined;
+	if (!Array.isArray(raw) || raw.length > 128 || raw.some((id) => typeof id !== "string" || !Object.hasOwn(users, id))) {
+		throw new ConfigError(`${field} must list configured Console user IDs (at most 128)`);
 	}
-	return { server: { name: name.trim(), host: host.trim(), port, basePath, secure, ...(publicUrl ? { publicUrl } : {}) }, ...(oauth ? { oauth } : {}), users, access, ...(sessionControls ? { sessionControls } : {}), ...(reloadOperators ? { reloadOperators: [...new Set<string>(reloadOperators)] } : {}), history: { maxMessagesPerAgent: max }, serverStats: parseServerStats(raw.serverStats), push: parsePush(raw.push), toolDetails: parseToolDetails(raw.toolDetails), messageDetails: parseSwitch("messageDetails", raw.messageDetails, DEFAULT_CONFIG.messageDetails) };
+	return [...new Set<string>(raw)];
 }
 
 function parseSessionControls(raw: unknown, users: Record<string, ConsoleUser>): SessionControlsConfig | undefined {

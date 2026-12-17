@@ -63,7 +63,8 @@
       <div class="reload-actions" id="reload-actions" hidden>
         <button class="session-action reload-toggle" id="reload-toggle" type="button" aria-label="Agent actions" title="Agent actions" aria-haspopup="menu" aria-expanded="false" aria-controls="reload-menu"><span aria-hidden="true">⋯</span></button>
         <div class="reload-menu" id="reload-menu" role="menu" aria-label="Agent actions" hidden>
-          <button id="reload-open" type="button" role="menuitem" tabindex="-1" aria-haspopup="dialog" aria-controls="reload-dialog">Reload agents when idle…</button>
+          <button id="reload-open" type="button" role="menuitem" tabindex="-1" aria-haspopup="dialog" aria-controls="reload-dialog" hidden>Reload agents when idle…</button>
+          <button id="layout-edit-open" type="button" role="menuitem" tabindex="-1" aria-haspopup="dialog" aria-controls="layout-edit-dialog" hidden>Edit layout…</button>
         </div>
       </div>
     </div>
@@ -185,6 +186,28 @@
       <button class="session-action" id="reload-preview-again" type="button" hidden>Get preview</button>
       <button class="session-action" id="reload-confirm" type="button" hidden>Queue reloads</button>
       <button class="session-action" id="reload-cancel" type="button" hidden>Cancel waiting reloads</button>
+    </div>
+  </dialog>
+
+  <dialog class="layout-edit-dialog" id="layout-edit-dialog" aria-labelledby="layout-edit-title" aria-describedby="layout-edit-help">
+    <h2 id="layout-edit-title">Edit shared Agents layout</h2>
+    <p id="layout-edit-help">Draft preview. Use the arrows or drag handles to reorder groups, and the Move to menus or drag handles to place agents. Save applies the layout for everyone; Cancel discards the draft.</p>
+    <p id="layout-edit-feedback" role="status" tabindex="-1"></p>
+    <fieldset class="layout-edit-workspace" id="layout-edit-workspace" aria-label="Draft layout preview" hidden>
+      <form id="layout-edit-add" class="layout-edit-name-form" autocomplete="off">
+        <label for="layout-edit-new-name">New group name</label>
+        <div class="layout-edit-controls">
+          <input id="layout-edit-new-name" type="text" maxlength="64" required>
+          <button class="session-action" id="layout-edit-add-button" type="submit">Add group</button>
+        </div>
+      </form>
+      <div id="layout-edit-preview"></div>
+    </fieldset>
+    <p id="layout-edit-validation" role="status" hidden></p>
+    <div class="layout-edit-footer">
+      <button class="session-action" id="layout-edit-cancel" type="button" autofocus>Cancel</button>
+      <button class="session-action" id="layout-edit-retry" type="button" hidden>Try again</button>
+      <button class="session-action" id="layout-edit-save" type="button" hidden>Save layout</button>
     </div>
   </dialog>
 </div>

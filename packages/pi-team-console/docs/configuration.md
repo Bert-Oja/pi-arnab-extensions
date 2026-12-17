@@ -49,7 +49,7 @@ times the budget.
   to a non-loopback address with `secure: false`.
 - Reload without restarting: send the hub `SIGHUP` (`systemctl --user reload
   pi-team-console` if installed as a service). Changes to users, `access`,
-  `history`, `server.name`, `sessionControls`, `reloadOperators`, `serverStats`, `push`,
+  `history`, `server.name`, `sessionControls`, `reloadOperators`, `layoutEditors`, `serverStats`, `push`,
   `toolDetails` and `messageDetails` take effect. A removed user or one with a
   new password is signed out everywhere. Changes to `server.host`, `port`,
   `basePath` or `secure` need a restart and are reported. An invalid config is
@@ -61,7 +61,8 @@ images, sessions) under `state/` in the same directory, mode 0700/0600.
 
 ## Optional: group agents in the sidebar
 
-Create `team-layout.json` next to `config.json` in the Console config directory.
+Use the [browser layout editor](#edit-the-shared-layout-in-the-browser) or create
+`team-layout.json` next to `config.json` in the Console config directory.
 This is a **display layout**, not a reporting structure: it does not change
 team tags, permissions, or any `team-*` tool. Without the file (or with an
 empty `groups` list), the sidebar stays flat.
@@ -106,6 +107,28 @@ Send the hub `SIGHUP` (for a systemd installation, `systemctl --user reload
 pi-team-console`) to apply the file independently of `config.json`. An invalid
 edit keeps the last good layout; removing the file returns to the flat sidebar.
 No Pi reload is needed.
+
+### Edit the shared layout in the browser
+
+To enable the editor, add trusted Console user IDs to `config.json` and reload
+hub configuration:
+
+```json
+{
+  "layoutEditors": ["operator"]
+}
+```
+
+Omitting this setting or using `[]` disables browser editing. The editor requires
+visibility of all registered agents and also refuses a layout containing UUIDs
+outside the current roster. It never grants access to agents. If an obsolete
+UUID prevents editing, update the file on the hub first. Symlinked layouts and
+files writable by other users can still be read but cannot be saved from the UI.
+
+[Save in the editor](using-the-console.md#edit-the-sidebar-layout) applies the
+change live and writes `team-layout.json` atomically. If the file or the roster
+changed after you opened the editor, reopen it before saving. Avoid making
+manual edits at the same time as browser edits.
 
 ## Access: who may see and talk to which agent
 

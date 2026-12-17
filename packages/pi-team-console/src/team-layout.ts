@@ -1,17 +1,10 @@
-import { constants } from "node:fs";
-import { open, type FileHandle } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { constants, renameSync } from "node:fs";
+import { open, rm, type FileHandle } from "node:fs/promises";
 
-import type { TeamLayoutGroup } from "./protocol.ts";
+import type { LayoutEditGroup, TeamLayoutGroup } from "./protocol.ts";
 
-interface GroupConfig {
-	id: string;
-	label: string;
-	lead?: string;
-	members: string[];
-	includeTeam?: string;
-}
-
-export type TeamLayout = GroupConfig[];
+export type TeamLayout = LayoutEditGroup[];
 
 /** Only agent keys and names already available to this viewer may inform the result. */
 export interface LayoutAgent {
@@ -29,6 +22,8 @@ const MAX_MEMBERS = 128;
 const MAX_LABEL = 64;
 const MAX_FILE_BYTES = 256 * 1024;
 
+export function isLayoutAgentId(id: string): boolean { return UUID.test(id); }
+
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -39,7 +34,7 @@ export function parseTeamLayout(raw: unknown): TeamLayout | undefined {
 	}
 	const groupIds = new Set<string>();
 	const assigned = new Set<string>();
-	const groups = raw.groups.map((group: unknown, index): GroupConfig => {
+	const groups = raw.groups.map((group: unknown, index): LayoutEditGroup => {
 		const field = `team-layout.json groups[${index}]`;
 		if (!isRecord(group) || Object.keys(group).some((key) => !["id", "label", "lead", "members", "includeTeam"].includes(key))) {
 			throw new Error(`${field}: allowed keys are id, label, lead, members and includeTeam`);
@@ -72,18 +67,19 @@ export function parseTeamLayout(raw: unknown): TeamLayout | undefined {
 	return groups.length ? groups : undefined;
 }
 
-export async function loadTeamLayout(path: string): Promise<TeamLayout | undefined> {
+async function readTeamLayout(path: string, editing: boolean): Promise<{ layout: TeamLayout | undefined; revision: string }> {
 	let handle: FileHandle;
 	try {
-		handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+		handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | (editing ? constants.O_NOFOLLOW : 0));
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { layout: undefined, revision: "missing" };
 		throw new Error("team-layout.json could not be read");
 	}
 	let text: string;
+	let revision: string;
 	try {
 		const stat = await handle.stat();
-		if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error();
+		if (!stat.isFile() || stat.size > MAX_FILE_BYTES || (editing && (stat.uid !== process.getuid?.() || (stat.mode & 0o022) !== 0))) throw new Error();
 		const buf = Buffer.alloc(MAX_FILE_BYTES + 1);
 		let offset = 0;
 		while (offset < buf.length) {
@@ -92,7 +88,9 @@ export async function loadTeamLayout(path: string): Promise<TeamLayout | undefin
 			offset += bytesRead;
 		}
 		if (offset > MAX_FILE_BYTES) throw new Error();
-		text = buf.toString("utf8", 0, offset);
+		const bytes = buf.subarray(0, offset);
+		text = editing ? new TextDecoder("utf-8", { fatal: true }).decode(bytes) : bytes.toString("utf8");
+		revision = createHash("sha256").update(bytes).digest("hex");
 	} catch {
 		throw new Error("team-layout.json must be a readable regular file of at most 256 KiB");
 	} finally {
@@ -104,12 +102,44 @@ export async function loadTeamLayout(path: string): Promise<TeamLayout | undefin
 	} catch {
 		throw new Error("team-layout.json is not valid JSON");
 	}
-	return parseTeamLayout(raw);
+	return { layout: parseTeamLayout(raw), revision };
+}
+
+export async function loadTeamLayout(path: string): Promise<TeamLayout | undefined> {
+	return (await readTeamLayout(path, false)).layout;
+}
+
+export function openTeamLayoutDraft(path: string): Promise<{ layout: TeamLayout | undefined; revision: string }> {
+	return readTeamLayout(path, true);
+}
+
+export class LayoutDraftError extends Error {}
+
+/** Compare the on-disk revision again immediately before replacing the file. */
+export async function saveTeamLayoutDraft(path: string, revision: string, groups: TeamLayout, allowed: () => boolean): Promise<void> {
+	const data = `${JSON.stringify({ groups }, null, 2)}\n`;
+	if (Buffer.byteLength(data) > MAX_FILE_BYTES) throw new LayoutDraftError("The layout exceeds 256 KiB.");
+	const tmp = `${path}.${randomUUID()}.tmp`;
+	try {
+		const handle = await open(tmp, "wx", 0o600);
+		try {
+			await handle.writeFile(data);
+			await handle.sync();
+		} finally { await handle.close(); }
+		let current;
+		try { current = await openTeamLayoutDraft(path); }
+		catch { throw new LayoutDraftError("The layout changed or cannot be read. Reopen the editor before saving."); }
+		if (current.revision !== revision) throw new LayoutDraftError("The layout changed. Reopen the editor before saving.");
+		if (!allowed()) throw new LayoutDraftError("Layout access changed. Reopen the editor before saving.");
+		// No yield between the in-process permission check and the filesystem commit.
+		try { renameSync(tmp, path); }
+		catch { throw new Error("Could not save the layout file."); }
+	} finally { await rm(tmp, { force: true }).catch(() => {}); }
 }
 
 /** Explicit placement beats every tag rule; for overlapping tags, the first group wins. */
 export function projectTeamLayout(layout: TeamLayout, agents: readonly LayoutAgent[]): TeamLayoutGroup[] {
-	const explicit = new Map<string, GroupConfig>();
+	const explicit = new Map<string, LayoutEditGroup>();
 	for (const group of layout) for (const member of group.members) explicit.set(member, group);
 	const placed = new Map<string, LayoutAgent[]>();
 	for (const agent of agents) {

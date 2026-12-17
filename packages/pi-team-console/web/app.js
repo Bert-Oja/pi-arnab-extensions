@@ -14,13 +14,17 @@ import { initStats, renderStatsBar } from "./stats.js";
 import { initRunning, renderRunlist, KINDS, countText, titleFor, waitingText, inputWaitText, itemsOf } from "./running.js";
 import { subagentCountText } from "./subagent-models.js";
 import { createSessionControls } from "./session-controls.js";
+import { createAgentActions } from "./agent-actions.js";
 import { createReloadAgents } from "./reload-agents.js";
+import { createLayoutEditor } from "./layout-editor.js";
 import { createTerminal } from "./terminal.js";
 import { appUrl, websocketUrl } from "./paths.js";
 
 const $ = (id) => document.getElementById(id);
 const sessionControls = createSessionControls((key) => requestAgent(key, "start"));
-const reloadAgents = createReloadAgents(send, toast);
+const agentActions = createAgentActions();
+const reloadAgents = createReloadAgents(send, toast, agentActions);
+const layoutEditor = createLayoutEditor(send, toast, agentActions);
 const terminal = createTerminal(send);
 let modelSocketReady = false;
 const modelPicker = createModelPicker(send, (key, current) => {
@@ -173,6 +177,7 @@ let googleFailed = false;
 function handle(m) {
 	switch (m.type) {
 		case "hello":
+			if (store.user && store.user.id !== m.user.id) layoutEditor.reset();
 			composerUser(m.user.id);
 			store.user = m.user;
 			for (const [id, name] of Object.entries(m.users ?? {})) store.users.set(id, name);
@@ -200,6 +205,9 @@ function handle(m) {
 			break;
 		case "reloadAgents":
 			reloadAgents.receive(m);
+			break;
+		case "layoutEdit":
+			layoutEditor.receive(m);
 			break;
 		case "terminalState":
 		case "terminalScreen":
@@ -338,6 +346,7 @@ function connect() {
 		renderTabs();
 		resetSessionControls();
 		reloadAgents.disconnected();
+		layoutEditor.disconnected();
 		renderStatus();
 		$("banner").hidden = false;
 		composerConnection(null);
@@ -428,6 +437,7 @@ function showLogin() {
 	modelSocketReady = false;
 	resetSessionControls();
 	reloadAgents.reset();
+	layoutEditor.reset();
 	modelPicker.reset();
 	Object.assign(store, { agents: [], teams: [], teamLayout: undefined, messages: [], marks: [], loaded: false, openedKey: null });
 	setMarks([]);
@@ -469,6 +479,7 @@ async function logout() {
 	renderTabs();
 	resetSessionControls();
 	reloadAgents.reset();
+	layoutEditor.reset();
 	renderStatus();
 	await pushOffForSignOut();
 	await fetch(appUrl("api/logout"), { method: "POST" }).catch(() => {});

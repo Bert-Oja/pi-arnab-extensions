@@ -17,7 +17,7 @@ import { ConfigError, DEFAULT_SESSION_CONTROLS, sessionProfiles, type ConsoleCon
 import { MAX_IMAGE_BYTES, sniffImage } from "../image.ts";
 import { isThinkingLevel, MAX_MODEL_FAVORITES, MAX_MODEL_OPTIONS, parseModelPreset, type ModelOption } from "../model-picker.ts";
 import { allowsModelSwitch, webModelArgs } from "../model-switch.ts";
-import { loadTeamLayout, projectTeamLayout, type TeamLayout } from "../team-layout.ts";
+import { isLayoutAgentId, LayoutDraftError, loadTeamLayout, openTeamLayoutDraft, parseTeamLayout, projectTeamLayout, saveTeamLayoutDraft, type TeamLayout } from "../team-layout.ts";
 import { isSubagentTool, MAX_SUBAGENT_MODELS, reportedModelRef, subagentModelText } from "../subagent-model.ts";
 import { MARK_DETAILS_MAX, MARK_TITLE_MAX, PROTOCOL_VERSION, STATUS_ITEMS_MAX, TASK_ITEMS_MAX, NOTE_BODY_MAX, TOOL_DETAIL_MAX, excerpt, isReloadBlocker } from "../protocol.ts";
 import type {
@@ -31,6 +31,9 @@ import type {
 	ChatMessage,
 	HubToBridge,
 	HubToBrowser,
+	LayoutEditAgent,
+	LayoutEditRequest,
+	LayoutEditUpdate,
 	MessageAuthor,
 	ModelReply,
 	ModelRequest,
@@ -304,6 +307,9 @@ export class Hub {
 	private push: PushService | undefined;
 	private google: GoogleOAuth | undefined;
 	private teamLayout: TeamLayout | undefined;
+	private layoutWrites = Promise.resolve();
+	private readonly layoutDrafts = new WeakMap<BrowserConn, { revision: string; file: string; roster: string }>();
+	private readonly layoutCapabilities = new WeakMap<BrowserConn, boolean>();
 	private readonly googleBindings: GoogleBindings;
 	private reloads: Promise<void> | undefined;
 
@@ -452,13 +458,21 @@ export class Hub {
 		this.scheduleEphemeralExpiry();
 	}
 
+	private serializeLayout<T>(fn: () => Promise<T>): Promise<T> {
+		const result = this.layoutWrites.then(fn);
+		this.layoutWrites = result.then(() => {}, () => {});
+		return result;
+	}
+
 	/** Apply the presentation file independently of config.json; a read or validation failure leaves it unchanged. */
-	async reloadTeamLayout(): Promise<boolean> {
-		const next = await loadTeamLayout(this.options.paths.teamLayoutFile);
-		if (this.stopped || JSON.stringify(next) === JSON.stringify(this.teamLayout)) return false;
-		this.teamLayout = next;
-		this.scheduleAgents();
-		return true;
+	reloadTeamLayout(): Promise<boolean> {
+		return this.serializeLayout(async () => {
+			const next = await loadTeamLayout(this.options.paths.teamLayoutFile);
+			if (this.stopped || JSON.stringify(next) === JSON.stringify(this.teamLayout)) return false;
+			this.teamLayout = next;
+			this.scheduleAgents();
+			return true;
+		});
 	}
 
 	/**
@@ -513,6 +527,7 @@ export class Hub {
 		for (const browser of this.browsers) {
 			this.reloadPreviews.delete(browser);
 			if (!this.browserAuthenticated(browser)) continue;
+			this.sendLayoutCapability(browser);
 			const { id } = browser.user;
 			if (JSON.stringify(previous.access.users[id]?.modelSwitch) !== JSON.stringify(next.access.users[id]?.modelSwitch)) {
 				const revision = this.modelSwitchRevision(id);
@@ -692,6 +707,7 @@ export class Hub {
 			agents = await this.options.registry();
 		} catch (error) {
 			this.registryHealthy = false;
+			this.broadcastLayoutCapability();
 			this.closeViewsWithoutAccess();
 			if (notify) this.scheduleAgents();
 			console.error("[pi-team-console] registry read failed:", error);
@@ -732,6 +748,7 @@ export class Hub {
 		this.scheduleEphemeralExpiry();
 		// A team change can withdraw access just as a config change can.
 		this.reloadQueue.step();
+		this.broadcastLayoutCapability();
 		this.closeViewsWithoutAccess();
 		if (notify) this.scheduleAgents();
 	}
@@ -1706,6 +1723,88 @@ export class Hub {
 		return { id: author.id.slice(0, 64), name: author.name.slice(0, 64), origin };
 	}
 
+	// ── shared sidebar layout editing ─────────────────────────────────────────
+
+	private canEditLayout(user: string): boolean {
+		const { users, layoutEditors } = this.options.config;
+		if (this.stopped || !this.registryHealthy || !Object.hasOwn(users, user) || layoutEditors?.includes(user) !== true) return false;
+		// A shared layout is edited as a whole. Never send a partially visible draft or let it be overwritten.
+		for (const [key, agent] of this.registry) if (!isLayoutAgentId(agent.registryId) || !this.canSee(user, key)) return false;
+		return true;
+	}
+
+	private sendLayoutCapability(browser: BrowserConn): void {
+		const enabled = this.canEditLayout(browser.user.id);
+		if (!enabled) this.layoutDrafts.delete(browser);
+		if (this.layoutCapabilities.get(browser) === enabled) return;
+		this.layoutCapabilities.set(browser, enabled);
+		this.send(browser.ws, { type: "layoutEdit", enabled });
+	}
+
+	private broadcastLayoutCapability(): void {
+		// Registry changes can revoke an already open editor. No roster travels with this snapshot.
+		for (const browser of this.browsers) if (this.browserAuthenticated(browser)) this.sendLayoutCapability(browser);
+	}
+
+	private layoutRoster(): LayoutEditAgent[] {
+		return [...this.registry].map(([key, agent]) => ({
+			id: agent.registryId.toLowerCase(), label: (this.store.alias(key) || agent.name).slice(0, 120), teams: [...new Set(agent.teams)].sort(),
+		})).sort((a, b) => a.id.localeCompare(b.id));
+	}
+
+	private async handleLayoutEdit(browser: BrowserConn, message: LayoutEditRequest): Promise<void> {
+		const user = browser.user.id;
+		const permitted = () => this.browserAuthenticated(browser) && this.canEditLayout(user);
+		const respond = (extra: Omit<LayoutEditUpdate, "type" | "enabled"> = {}) => {
+			if (!this.browserAuthenticated(browser)) return;
+			const enabled = this.canEditLayout(user);
+			this.send(browser.ws, { type: "layoutEdit", enabled, ...(enabled ? extra : {}) });
+		};
+		if (!permitted()) return respond();
+		await this.syncRegistry();
+		await this.serializeLayout(async () => {
+			if (!permitted()) return respond();
+			const agents = this.layoutRoster();
+			if (agents.length > 512) return respond({ error: "The browser editor supports up to 512 registered agents." });
+			const ids = new Set(agents.map(({ id }) => id));
+			const roster = JSON.stringify(agents.map(({ id, teams }) => [id, teams]));
+			const covers = (groups: TeamLayout) => groups.every((group) => group.members.every((id) => ids.has(id)));
+			const path = this.options.paths.teamLayoutFile;
+			if (message.action === "open") {
+				this.layoutDrafts.delete(browser);
+				let current;
+				try { current = await openTeamLayoutDraft(path); }
+				catch { return respond({ error: "The layout file cannot be edited. Check it on the hub before reopening the editor." }); }
+				if (!permitted()) return respond();
+				if (JSON.stringify(this.layoutRoster().map(({ id, teams }) => [id, teams])) !== roster) return respond({ error: "The roster changed. Reopen the editor." });
+				const groups = current.layout ?? [];
+				if (!covers(groups)) return respond({ error: "The layout refers to agents outside the current roster. An operator must update the file before editing here." });
+				const revision = randomUUID();
+				this.layoutDrafts.set(browser, { revision, file: current.revision, roster });
+				return respond({ draft: { revision, groups, agents } });
+			}
+			if (message.action !== "save") return respond({ error: "Unknown layout action." });
+			const draft = this.layoutDrafts.get(browser);
+			if (!draft || draft.revision !== message.revision || draft.roster !== roster) return respond({ error: "The editor’s draft is no longer current. Reopen before saving." });
+			let groups: TeamLayout;
+			try { groups = parseTeamLayout({ groups: message.groups }) ?? []; }
+			catch (error) { return respond({ error: error instanceof Error ? error.message : "Invalid layout draft." }); }
+			if (!covers(groups)) return respond({ error: "The layout may only place agents from the editor’s roster." });
+			try {
+				await saveTeamLayoutDraft(path, draft.file, groups, () => permitted() &&
+					JSON.stringify(this.layoutRoster().map(({ id, teams }) => [id, teams])) === roster);
+			} catch (error) {
+				return respond({ error: error instanceof LayoutDraftError ? error.message : "Could not save the layout file." });
+			}
+			this.layoutDrafts.delete(browser);
+			if (!this.stopped) {
+				this.teamLayout = groups.length ? groups : undefined;
+				this.scheduleAgents();
+			}
+			respond({ saved: true });
+		});
+	}
+
 	// ── ephemeral lifecycle controls ───────────────────────────────────────────
 
 	private canManageReloads(user: string): boolean {
@@ -2026,6 +2125,7 @@ export class Hub {
 		const modelSwitchRevision = this.modelSwitchRevision(user.id);
 		this.send(ws, { type: "hello", user, protocol: PROTOCOL_VERSION, users, modelFavorites: this.store.modelFavorites(user.id), ...(modelSwitchRevision ? { modelSwitchRevision } : {}), sendClock: Date.now() });
 		this.send(ws, this.reloadStatus(user.id));
+		this.sendLayoutCapability(browser);
 		void this.agentsMessage(user.id).then((message) => this.send(ws, message));
 		if (this.stats.configured) {
 			this.send(ws, { type: "stats", sources: this.stats.snapshot() });
@@ -2186,6 +2286,9 @@ export class Hub {
 				return;
 			case "reloadAgents":
 				this.handleReloadRequest(browser, message);
+				return;
+			case "layoutEdit":
+				await this.handleLayoutEdit(browser, message);
 				return;
 			case "startSession":
 			case "closeSession":

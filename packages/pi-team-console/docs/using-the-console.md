@@ -10,6 +10,7 @@ running yet. What you can see or do depends on [your account’s access](configu
 ## On this page
 
 - [Find agents and read their status](#what-you-see)
+- [Edit the sidebar layout](#edit-the-sidebar-layout)
 - [Send a message](#sending-a-chat-message)
 - [Use slash commands](#slash-commands-in-the-web-chat)
 - [Reload agents when idle](#reload-agents-when-idle)
@@ -52,6 +53,22 @@ running yet. What you can see or do depends on [your account’s access](configu
   and the tab-title count keep working, and the section header shows the
   open-review count. Talking to a muted agent does not unmute it. It is stored
   per person on the hub.
+
+### Edit the sidebar layout
+
+If you have [layout edit permission](configuration.md#edit-the-shared-layout-in-the-browser),
+open **Agents → ⋯ Agent actions → Edit layout…**. Use the editor to make a draft
+of the shared sidebar. On desktop, drag groups to reorder them or drag an agent
+to a different group. The move menus and group ordering buttons work on phones
+and with a keyboard.
+
+To set a lead, use the agent's **Set as lead** control in its group. The previous
+lead stays in the group as an ordinary member. Use **Remove lead** to leave the
+slot empty. Explicit placement overrides team-tag grouping; clearing that
+placement lets the existing tag rules choose the group again.
+
+**Save** publishes the layout for everyone; **Cancel** discards the draft.
+Team tags, access rules, pins, and mutes are not changed by the editor.
 
 ### Read agent status
 

@@ -451,6 +451,33 @@ export interface TeamLayoutGroup {
 	leadKey?: string;
 }
 
+export interface LayoutEditGroup {
+	id: string;
+	label: string;
+	members: string[];
+	lead?: string;
+	includeTeam?: string;
+}
+
+export interface LayoutEditAgent {
+	id: string;
+	label: string;
+	teams: string[];
+}
+
+export type LayoutEditUpdate = {
+	type: "layoutEdit";
+	enabled: boolean;
+	draft?: { revision: string; groups: LayoutEditGroup[]; agents: LayoutEditAgent[] };
+	saved?: true;
+	error?: string;
+};
+
+export type LayoutEditRequest = { type: "layoutEdit" } & (
+	| { action: "open" }
+	| { action: "save"; revision: string; groups: LayoutEditGroup[] }
+);
+
 export interface ReloadBatchStatus {
 	id: string;
 	expiresAt: number;
@@ -478,6 +505,7 @@ export type ReloadAgentsRequest = { type: "reloadAgents" } & (
 
 export type HubToBrowser =
 	| TerminalUpdate
+	| LayoutEditUpdate
 	| ReloadAgentsUpdate
 	| (ModelReply & { agentKey: string })
 	| { type: "modelFavorites"; favorites: ModelPreset[] }
@@ -510,6 +538,7 @@ export type HubToBrowser =
 
 export type BrowserToHub =
 	| TerminalRequest
+	| LayoutEditRequest
 	| ReloadAgentsRequest
 	| (ModelRequest & { agentKey: string })
 	| { type: "startSession"; requestId: string; profileId: string }

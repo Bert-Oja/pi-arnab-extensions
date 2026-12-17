@@ -1,4 +1,6 @@
 // Previews belong to this tab and socket; only hub snapshots describe batch progress.
+import { createAgentActions } from "./agent-actions.js";
+
 const $ = (id) => document.getElementById(id);
 const text = (el, value) => { if (el.textContent !== value) el.textContent = value; };
 const waitReasons = {
@@ -15,10 +17,7 @@ const waitReasons = {
 	"batch-order": "Queued behind another agent",
 };
 
-export function createReloadAgents(send, toast) {
-	const actions = $("reload-actions");
-	const toggle = $("reload-toggle");
-	const menu = $("reload-menu");
+export function createReloadAgents(send, toast, actions = createAgentActions()) {
 	const item = $("reload-open");
 	const dialog = $("reload-dialog");
 	const counts = $("reload-preview");
@@ -40,12 +39,6 @@ export function createReloadAgents(send, toast) {
 	let feedback = "";
 	const activeBatch = () => batch && !batch.finished;
 
-	function showMenu(open, focus = false) {
-		menu.hidden = !open;
-		toggle.setAttribute("aria-expanded", String(open));
-		if (focus) (open ? item : toggle).focus();
-	}
-
 	function clearPreview() {
 		clearTimeout(expiry);
 		preview = null;
@@ -59,11 +52,7 @@ export function createReloadAgents(send, toast) {
 
 	function render() {
 		const focused = document.activeElement;
-		actions.hidden = enabled !== true;
-		if (actions.hidden) {
-			showMenu(false);
-			if (focused === toggle || focused === item) $("q").focus({ preventScroll: true });
-		}
+		actions.setEnabled(item.id, enabled === true);
 		counts.hidden = !preview;
 		text(counts, preview ? `${preview.total} target${preview.total === 1 ? "" : "s"} · ${preview.busy} busy${preview.total ? "" : " · No agents to reload"}` : "");
 		progress.hidden = !batch;
@@ -110,32 +99,11 @@ export function createReloadAgents(send, toast) {
 		// The next open must not bind a reply to an abandoned preview request.
 		if (pending?.action === "preview") pending.abandoned = true;
 		dialog.close();
-		const back = !actions.hidden && toggle.getClientRects().length && getComputedStyle(toggle).visibility === "visible" ? toggle : $("q");
-		back.focus({ preventScroll: true });
+		actions.focusTrigger();
 	}
 
-	toggle.addEventListener("click", () => showMenu(menu.hidden, true));
-	toggle.addEventListener("keydown", (e) => {
-		if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-		e.preventDefault();
-		showMenu(true, true);
-	});
-	item.addEventListener("keydown", (e) => {
-		if (e.key === "Tab") {
-			showMenu(false, true); // Let the browser tab forward or backward from the trigger.
-		} else if (e.key === "Escape" || e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
-			e.preventDefault();
-			if (e.key === "Escape") showMenu(false, true);
-		}
-	});
-	for (const event of ["click", "focusin"]) {
-		document.addEventListener(event, (e) => {
-			if (!menu.hidden && !actions.contains(e.target)) showMenu(false, document.activeElement === item);
-		});
-	}
 	item.addEventListener("click", () => {
 		if (enabled !== true || dialog.open) return;
-		showMenu(false, true);
 		dialog.showModal();
 		dismiss.focus();
 		if (!batch && !pending) request("preview");
