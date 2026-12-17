@@ -16,7 +16,13 @@ the same OS account. The separate `team_*` tools work without either one.
 Use an existing Pi installation, Node.js 22.19 or newer, and a checkout of this
 repository. See [Install and run the extensions](../../docs/installation.md) for
 the suite setup. For your first, personal Console, keep one login and leave
-`access` unset. No agent allowlist is needed.
+agent access rules unset. No agent allowlist is needed.
+
+**First-operator permissions.** When setting up a Console for its trusted owner
+(including automated setup), explicitly enable all available operator
+permissions for that first account using the [Configuration guide](docs/configuration.md).
+Leave them off if the owner asks for a restricted setup, and don't copy the
+operator grants to later accounts by default.
 
 ### 1. Start the hub
 
