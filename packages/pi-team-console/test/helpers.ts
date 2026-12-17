@@ -140,13 +140,13 @@ export class Client<T> {
 		}
 	}
 	/** Waits for a message after the current end of the log. */
-	async next(predicate: (message: T) => boolean, label?: string): Promise<T> {
+	async next(predicate: (message: T) => boolean, label?: string, timeoutMs = 5000): Promise<T> {
 		const start = this.messages.length;
 		for (;;) {
 			const found = this.messages.slice(start).find(predicate);
 			if (found) return found;
 			await new Promise<void>((resolveWait, rejectWait) => {
-				const timer = setTimeout(() => rejectWait(new Error(`timed out waiting for ${label ?? "message"}`)), 5000);
+				const timer = setTimeout(() => rejectWait(new Error(`timed out waiting for ${label ?? "message"}`)), timeoutMs);
 				this.waiters.push(() => {
 					clearTimeout(timer);
 					resolveWait();

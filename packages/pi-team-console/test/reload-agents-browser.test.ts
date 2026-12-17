@@ -101,6 +101,11 @@ test("server progress remains accessible while closed, and cancellation targets 
 	assert.match(ui.el("reload-progress").textContent, /2 waiting, 1 reloading, 1 reloaded, 0 skipped, 1 unconfirmed/);
 	assert.equal(ui.el("reload-cancel").hidden, false);
 	assert.deepEqual(ui.sent, [], "opening active progress does not send a new preview or queue work");
+	ui.click("reload-dismiss");
+	assert.equal(ui.el("reload-dialog").open, false);
+	assert.deepEqual(ui.sent, [], "Hide does not cancel an active batch");
+	ui.open();
+	assert.match(ui.el("reload-progress").textContent, /2 waiting/);
 	ui.click("reload-cancel");
 	ui.receive({ enabled: true, batch: makeBatch() });
 	ui.click("reload-cancel");

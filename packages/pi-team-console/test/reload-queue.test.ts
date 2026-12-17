@@ -67,9 +67,9 @@ test("local busy replies are retried after a delay; revoked or expired work is n
 	t.after(() => queue.close());
 	const second = { ...target, key: "second", pid: 102 };
 	assert.ok(queue.start("b1", "operator", [target, second]));
-	queue.reply(target, bridge, { type: "reloadAgentResult", requestId: issued[0]!.requestId, status: "busy", blocker: "draft" });
+	queue.reply(target, bridge, { type: "reloadAgentResult", requestId: issued[0]!.requestId, status: "busy", blocker: "session-change" });
 	assert.equal(queue.status("operator")?.waiting, 2);
-	assert.deepEqual(queue.waiting("operator").map(({ reason }) => reason), ["draft", "prompt"]);
+	assert.deepEqual(queue.waiting("operator").map(({ reason }) => reason), ["session-change", "prompt"]);
 	assert.deepEqual(queue.waiting("other-user"), []);
 	assert.equal(issued.length, 1);
 	now = 2000;
@@ -85,6 +85,30 @@ test("local busy replies are retried after a delay; revoked or expired work is n
 	queue.step();
 	assert.equal(queue.status("operator")?.skipped, 1);
 	assert.equal(issued.length, 2);
+});
+
+for (const uncertain of [false, true]) test(`local readiness failures are rate-limited (cached readiness ${uncertain ? "uncertain" : "ready"})`, (t) => {
+	let now = 0;
+	const bridge = {};
+	const issued: ReloadAgent[] = [];
+	const queue = new ReloadQueue({
+		now: () => now,
+		inspect: () => ({ bridge, uncertain, dispatch: (message) => issued.push(message) }),
+		onChange: () => {},
+	});
+	t.after(() => queue.close());
+	assert.ok(queue.start("batch", "operator", [target]));
+	for (const [index, blocker] of (["draft", "idle-check"] as const).entries()) {
+		queue.reply(target, bridge, { type: "reloadAgentResult", status: "busy", blocker, requestId: issued[index]!.requestId });
+		now += 9_999;
+		queue.step();
+		assert.equal(queue.waiting("operator")[0]?.reason, blocker);
+		assert.equal(queue.status("operator")?.unconfirmed, 0);
+		assert.equal(issued.length, index + 1);
+		now++;
+		queue.step();
+		assert.equal(issued.length, index + 2);
+	}
 });
 
 test("a busy reply after cancel cannot revive an in-flight offer", (t) => {

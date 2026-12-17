@@ -79,6 +79,31 @@ test("reload preview is operator-only, connection-bound, and excludes view-only,
 	assert.equal((await reconnect.waitFor(update)).batch?.reloaded, 2);
 });
 
+test("the last agent is rechecked when its cached idle verdict is false but no activity is reported", async (t) => {
+	const config = {
+		...DEFAULT_CONFIG, server: { ...DEFAULT_CONFIG.server, port: 0 },
+		users: { arnab: { displayName: "Operator", passwordHash: await hashPassword("arnab-password") } },
+		reloadOperators: ["arnab"],
+	};
+	const fx = await fixture(undefined, { agents: [entry(KEY), entry(KEY2)] }, { config });
+	t.after(fx.cleanup);
+	const first = await openBridge(fx, KEY, { reloadReady: true });
+	const last = await openBridge(fx, KEY2, { reloadReady: false, busy: false, reloadBlocker: "idle-check" });
+	const browser = await openBrowser(fx, (await login(fx)).cookie!);
+	browser.send({ type: "reloadAgents", action: "preview" });
+	const preview = (await browser.waitFor((m): m is Extract<HubToBrowser, { type: "reloadAgents" }> => update(m) && !!m.preview)).preview!;
+	assert.equal(preview.busy, 1, "preview still reflects the uncertain readiness");
+	browser.send({ type: "reloadAgents", action: "confirm", id: preview.id });
+	const request = await first.waitFor(offer);
+	assert.equal(last.messages.some(offer), false, "a recheck cannot bypass the in-flight limit");
+	const returned = await openBridge(fx, KEY, { reloadReady: true });
+	returned.send({ type: "reloadAgentResult", requestId: request.requestId, status: "reloaded" });
+	const recheck = await last.waitFor(offer, "last target gets a local idle check without a new status event");
+	const final = await openBridge(fx, KEY2, { reloadReady: true });
+	final.send({ type: "reloadAgentResult", requestId: recheck.requestId, status: "reloaded" });
+	await browser.waitFor((m) => update(m) && m.batch?.finished === true && m.batch.reloaded === 2);
+});
+
 test("removing an operator grant skips their waiting work instead of releasing it later", async (t) => {
 	const config = {
 		...DEFAULT_CONFIG, server: { ...DEFAULT_CONFIG.server, port: 0 },

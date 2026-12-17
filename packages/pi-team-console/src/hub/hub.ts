@@ -1721,11 +1721,13 @@ export class Hub {
 			agent.ws.readyState !== WebSocket.OPEN || typeof agent.status.reloadReady !== "boolean" || !this.canChat(owner, target.key)) return "skip" as const;
 		if (this.sessionClosing(target.key)) return { wait: "session-change" } as const;
 		if (agent.status.waitingForInput) return { wait: "prompt" } as const;
-		if (!agent.status.reloadReady && isReloadBlocker(agent.status.reloadBlocker)) return { wait: agent.status.reloadBlocker };
+		if (!agent.status.reloadReady && isReloadBlocker(agent.status.reloadBlocker) && agent.status.reloadBlocker !== "idle-check") return { wait: agent.status.reloadBlocker };
 		if ((agent.status.subagents ?? 0) > 0) return { wait: "subagents" } as const;
 		if (this.sendingPrompts.has(target.key)) return { wait: "queued-messages" } as const;
-		if (!agent.status.reloadReady || agent.status.busy) return { wait: "idle-check" } as const;
-		return { bridge: agent.ws, dispatch: (message: Extract<HubToBridge, { type: "reloadAgent" }>) => this.send(agent.ws, message) };
+		if (agent.status.busy) return { wait: "idle-check" } as const;
+		// An idle-check failure is a snapshot, not an activity with a reliable end event.
+		// Let Pi recheck it locally; the same idle-only offer, retry limits and ACLs apply.
+		return { bridge: agent.ws, uncertain: !agent.status.reloadReady, dispatch: (message: Extract<HubToBridge, { type: "reloadAgent" }>) => this.send(agent.ws, message) };
 	}
 
 	private reloadStatus(user: string): ReloadAgentsUpdate {
@@ -1762,7 +1764,7 @@ export class Hub {
 				const target = { key, registryId: registration.registryId, pid };
 				const state = this.inspectReloadTarget(owner, target);
 				if (state === "skip") continue;
-				if ("wait" in state) busy++;
+				if ("wait" in state || state.uncertain) busy++;
 				targets.push(target);
 				if (targets.length > RELOAD_MAX_AGENTS) return respond({ error: `A batch can include at most ${RELOAD_MAX_AGENTS} agents.` });
 			}

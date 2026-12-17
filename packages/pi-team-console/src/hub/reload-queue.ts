@@ -8,6 +8,7 @@ const BATCH_MS = 15 * 60_000;
 const OFFER_MS = 5_000;
 const ACK_MS = 30_000;
 const RETRY_MS = 2_000;
+const UNCERTAIN_RECHECK_MS = 10_000;
 
 export interface ReloadTarget {
 	key: string;
@@ -18,10 +19,10 @@ export interface ReloadTarget {
 type State = "waiting" | "reloading" | "reloaded" | "skipped" | "unconfirmed";
 type Entry = ReloadTarget & { state: State; retryAt: number; reason: ReloadWaitReason };
 type Batch = { id: string; owner: string; entries: Entry[]; expiresAt: number; cancelled: boolean };
-type Attempt = { entry: Entry; bridge: object; id: string; deadline: number; offeredUntil: number };
+type Attempt = { entry: Entry; bridge: object; id: string; deadline: number; offeredUntil: number; uncertain: boolean };
 
 interface Options {
-	inspect: (owner: string, target: ReloadTarget) => "skip" | { wait: ReloadWaitReason } | { bridge: object; dispatch: (message: ReloadAgent) => void };
+	inspect: (owner: string, target: ReloadTarget) => "skip" | { wait: ReloadWaitReason } | { bridge: object; uncertain?: boolean; dispatch: (message: ReloadAgent) => void };
 	onChange: (owner: string) => void;
 	now?: () => number;
 }
@@ -85,8 +86,9 @@ export class ReloadQueue {
 		if (reply.status === "reloaded" && bridge !== attempt.bridge) attempt.entry.state = "reloaded";
 		else if (reply.status === "busy" && bridge === attempt.bridge && this.now() < attempt.offeredUntil) {
 			attempt.entry.state = this.batch?.cancelled ? "skipped" : "waiting";
-			attempt.entry.retryAt = this.now() + RETRY_MS;
-			attempt.entry.reason = isReloadBlocker(reply.blocker) ? reply.blocker : "idle-check";
+			const reason = isReloadBlocker(reply.blocker) ? reply.blocker : "idle-check";
+			attempt.entry.reason = reason;
+			attempt.entry.retryAt = this.now() + (attempt.uncertain || reason === "idle-check" || reason === "draft" ? UNCERTAIN_RECHECK_MS : RETRY_MS);
 		} else if (reply.status === "unavailable" && bridge === attempt.bridge && this.now() < attempt.offeredUntil) attempt.entry.state = "skipped";
 		else return;
 		this.attempt = undefined;
@@ -114,7 +116,7 @@ export class ReloadQueue {
 				continue;
 			}
 			next = Math.min(next, batch.expiresAt);
-			const reason = "wait" in target ? target.wait : entry.retryAt > now ? entry.reason : "batch-order";
+			const reason = "wait" in target ? target.wait : entry.retryAt > now ? entry.reason : target.uncertain ? "idle-check" : "batch-order";
 			if (reason !== entry.reason) {
 				entry.reason = reason;
 				changed = true;
@@ -126,7 +128,7 @@ export class ReloadQueue {
 			}
 			const id = randomUUID();
 			const offeredUntil = Math.min(now + OFFER_MS, batch.expiresAt);
-			this.attempt = { entry, bridge: target.bridge, id, deadline: now + ACK_MS, offeredUntil };
+			this.attempt = { entry, bridge: target.bridge, id, deadline: now + ACK_MS, offeredUntil, uncertain: target.uncertain === true };
 			entry.state = "reloading";
 			changed = true;
 			next = Math.min(next, this.attempt.deadline);
