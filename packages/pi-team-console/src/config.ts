@@ -1,7 +1,6 @@
-import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { consoleAgentSocket } from "pi-agentic-team/src/console-alias-protocol.ts";
 
 import { AccessError, DEFAULT_ACCESS, isEmptyAccess, parseAccess, type AccessConfig } from "./access.ts";
 import { STAT_LIMITS } from "./protocol.ts";
@@ -113,18 +112,7 @@ export const DEFAULT_CONFIG: ConsoleConfig = {
 	messageDetails: true,
 };
 
-/**
- * Directory holding config.json and state/. Override with PI_TEAM_CONSOLE_DIR (the old name
- * PI_WEB_UI_DIR still works). A machine set up before the package was renamed from pi-web-ui keeps
- * using its old folder until that folder is moved to the new name.
- */
-export function consoleDir(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
-	const explicit = env.PI_TEAM_CONSOLE_DIR?.trim() || env.PI_WEB_UI_DIR?.trim();
-	if (explicit) return explicit;
-	const current = join(home, ".pi", "agent", "pi-team-console");
-	const legacy = join(home, ".pi", "agent", "pi-web-ui");
-	return !existsSync(current) && existsSync(legacy) ? legacy : current;
-}
+export { consoleDir } from "pi-agentic-team/src/console-alias-protocol.ts";
 
 export interface ConsolePaths {
 	dir: string;
@@ -150,7 +138,7 @@ export function consolePaths(dir: string): ConsolePaths {
 		config: join(dir, "config.json"),
 		teamLayoutFile: join(dir, "team-layout.json"),
 		state,
-		socket: join(state, "agent.sock"),
+		socket: consoleAgentSocket(dir),
 		history: join(state, "history"),
 		images: join(state, "images"),
 		stateFile: join(state, "state.json"),

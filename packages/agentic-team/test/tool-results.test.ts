@@ -12,7 +12,9 @@ import { TeamStore } from "../src/store.ts";
 test("team mutation and identity tools return focused payloads", async (t) => {
 	const root = await mkdtemp(join(tmpdir(), "pi-team-tool-results-"));
 	const previousRoot = process.env.PI_TEAM_DIR;
+	const previousConsole = process.env.PI_TEAM_CONSOLE_DIR;
 	process.env.PI_TEAM_DIR = root;
+	process.env.PI_TEAM_CONSOLE_DIR = join(root, "no-console");
 	const tools = new Map<string, any>();
 	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => Promise<unknown>>();
 	const pi = {
@@ -39,6 +41,8 @@ test("team mutation and identity tools return focused payloads", async (t) => {
 		await handlers.get("session_shutdown")?.({}, ctx);
 		if (previousRoot === undefined) delete process.env.PI_TEAM_DIR;
 		else process.env.PI_TEAM_DIR = previousRoot;
+		if (previousConsole === undefined) delete process.env.PI_TEAM_CONSOLE_DIR;
+		else process.env.PI_TEAM_CONSOLE_DIR = previousConsole;
 		await rm(root, { recursive: true, force: true });
 	});
 
@@ -122,6 +126,17 @@ test("team mutation and identity tools return focused payloads", async (t) => {
 		assert.equal(agent.transport, undefined);
 	}
 
+	const search = tools.get("team_search_agents");
+	const found = await search.execute("search", { pattern: `^self$|^${other.agent_id}$` });
+	assert.deepEqual(found.details, {
+		agents: [
+			{ agent_id: other.agent_id, name: "Other", matched_fields: ["agent_id"] },
+			{ agent_id: registered.details.agent_id, name: "Self", teams: ["extensions", "test"], matched_fields: ["name"] },
+		],
+		truncated: false,
+	});
+	assert.deepEqual(JSON.parse(found.content[0].text), found.details);
+
 	const ownEntry = listed.details.agents.find((agent: { is_self: boolean }) => agent.is_self);
 	assert.equal(ownEntry.model, "test-provider/initial");
 	const modelSelect = handlers.get("model_select");
@@ -137,6 +152,7 @@ test("team mutation and identity tools return focused payloads", async (t) => {
 	const inactiveEntry = inactive.details.agents.find((agent: { agent_id: string }) => agent.agent_id === other.agent_id);
 	assert.equal(inactiveEntry.live, false);
 	assert.equal(Object.hasOwn(inactiveEntry, "model"), false);
+	assert.deepEqual((await search.execute("find-inactive", { pattern: "^Other$" })).details, { agents: [], truncated: false });
 
 	const deleted = await tools.get("team_delete_member").execute("delete", {
 		agent_id: other.agent_id,

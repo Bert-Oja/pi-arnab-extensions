@@ -65,6 +65,8 @@ interface PersistedState {
 	marks: Mark[];
 	users: Record<string, UserPrefs>;
 	aliases: Record<string, string>;
+	/** Registry UUID owning each alias for team lookup. Browser aliases stay session-scoped. */
+	aliasRegistrations: Record<string, string>;
 	agents: Record<string, KnownAgent>;
 }
 
@@ -80,7 +82,7 @@ export interface NewMessage {
 }
 
 function emptyState(): PersistedState {
-	return { marks: [], users: {}, aliases: {}, agents: {} };
+	return { marks: [], users: {}, aliases: {}, aliasRegistrations: {}, agents: {} };
 }
 
 const TAG_LINE = /^\s{0,3}\[(Review Needed|Highlight)\]/i;
@@ -178,8 +180,17 @@ export class HubStore {
 				marks: Array.isArray(raw.marks) ? raw.marks : [],
 				users: raw.users && typeof raw.users === "object" ? raw.users : {},
 				aliases: raw.aliases && typeof raw.aliases === "object" ? raw.aliases : {},
+				aliasRegistrations: raw.aliasRegistrations && typeof raw.aliasRegistrations === "object" ? raw.aliasRegistrations : {},
 				agents: raw.agents && typeof raw.agents === "object" ? raw.agents : {},
 			};
+			if (raw.aliasRegistrations === undefined) {
+				// Bind pre-upgrade aliases to the last persisted registration, not a new one discovered after startup.
+				for (const key of Object.keys(this.state.aliases)) {
+					const registryId = this.state.agents[key]?.registryId;
+					if (isValidAgentKey(key) && registryId) this.state.aliasRegistrations[key] = registryId;
+				}
+				if (Object.keys(this.state.aliases).length) this.touch();
+			}
 		} catch {
 			this.state = emptyState();
 		}
@@ -673,10 +684,16 @@ export class HubStore {
 		return this.state.aliases[key];
 	}
 
-	setAlias(key: string, alias: string | undefined): void {
+	registeredAlias(key: string, registryId: string): string | undefined {
+		return this.state.aliasRegistrations[key] === registryId ? this.alias(key) : undefined;
+	}
+
+	setAlias(key: string, alias: string | undefined, registryId?: string): void {
 		const clean = alias?.trim().slice(0, 64);
 		if (clean) this.state.aliases[key] = clean;
 		else delete this.state.aliases[key];
+		if (clean && registryId) this.state.aliasRegistrations[key] = registryId;
+		else delete this.state.aliasRegistrations[key];
 		this.touch();
 	}
 
@@ -742,6 +759,7 @@ export class HubStore {
 		});
 		delete this.state.agents[key];
 		delete this.state.aliases[key];
+		delete this.state.aliasRegistrations[key];
 		this.state.marks = this.state.marks.filter((mark) => mark.agentKey !== key);
 		for (const prefs of Object.values(this.state.users)) {
 			prefs.pins = prefs.pins.filter((pin) => pin !== key);

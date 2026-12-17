@@ -14,7 +14,7 @@ export interface RegistryAgent {
 	status: "active" | "inactive" | "deleted";
 }
 
-export type RegistrySource = () => Promise<RegistryAgent[]>;
+export type RegistrySource = (() => Promise<RegistryAgent[]>) & { readonly root?: string };
 
 export function defaultTeamDir(env: NodeJS.ProcessEnv = process.env): string {
 	return env.PI_TEAM_DIR?.trim() || join(homedir(), ".pi", "agentic-team");
@@ -23,7 +23,7 @@ export function defaultTeamDir(env: NodeJS.ProcessEnv = process.env): string {
 /** Reads registrations straight from the team store; never writes to it. */
 export function teamRegistrySource(root: string = defaultTeamDir()): RegistrySource {
 	const store = new TeamStore(root);
-	return async () => {
+	return Object.assign(async () => {
 		const agents = await store.listAgents(true, true);
 		return agents.map((agent) => ({
 			sessionId: agent.session_id,
@@ -33,5 +33,5 @@ export function teamRegistrySource(root: string = defaultTeamDir()): RegistrySou
 			cwd: agent.cwd,
 			status: agent.status,
 		}));
-	};
+	}, { root: store.root });
 }

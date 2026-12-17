@@ -120,13 +120,34 @@ process, which is not how team registration is meant to be used.
 | `team_update` | Partially update this agent's name, duties, or full replacement team list without changing identity |
 | `team_get_self_uuid` | Return this agent's persistent team UUID |
 | `team_get_self` | Return focused identity, role, instance, and liveness information |
-| `team_list_agents` | Discover agents by role, team, liveness and reported model; optionally filter by `teams` or include inactive/archived entries |
+| `team_search_agents` | Find active registrations by regex on registered name, Console alias, or UUID; get team tags when present |
+| `team_list_agents` | Browse the roster for duties, teams, liveness, and reported model; optionally filter by `teams` or include inactive/archived entries |
 | `team_send_message` | Persist a direct message and deliver a steering/idle-wakeup notification |
 | `team_broadcast` | Deliver durable direct messages to chosen agents, chosen teams, or (`all: true`) every active agent |
 | `team_reply` | Reply to a direct message with automatic recipient resolution and `reply_to` threading |
 | `team_read_messages` | Read the current direct inbox, including broadcasts; inbox reads record receipts |
 | `team_message_status` | Optionally check the read status of a message sent by this agent |
 | `team_delete_member` | Archive a registration without deleting message history |
+
+Use `team_search_agents` for targeted lookup and `team_list_agents` for browsing the roster. For example:
+
+```json
+{"pattern":"^research|\\b(?:release|validation)\\b","limit":5}
+```
+
+Each match includes `agent_id`, `name`, and `matched_fields`, plus `alias` and
+`teams` when present. Use `agent_id` to address a teammate; use `teams` for team
+broadcasts. The regex is case-insensitive and tested separately on name, alias,
+and UUID, not on team tags. Use a bare JavaScript pattern without `/.../`
+delimiters. Results follow the roster's name order and default to 10 matches
+(maximum 30). `truncated: true` means more agents matched. Patterns are limited
+to 256 characters, and expensive searches time out.
+
+Users can edit aliases in the Console, and aliases may change more often than
+registered names. Alias lookup is optional: it uses the local Console hub's
+private Unix socket and requires both to use the same team registry. Without a
+compatible running hub, search still works on registered names and UUIDs.
+`PI_TEAM_CONSOLE=off` skips alias lookup.
 
 `team_list_agents` includes `model` (`provider/model-id`) for live agents that
 have reported it. Both the querying agent and the agents it wants model info for
@@ -186,7 +207,7 @@ its Pi UI.
 `team_broadcast` creates one ordinary direct inbox message per selected active,
 live recipient. The audience must always be said, with any of:
 
-- `agents`: a list of team agent ids (as listed by `team_list_agents`);
+- `agents`: a list of team agent IDs (from `team_search_agents` or `team_list_agents`);
 - `teams`: a list of team names;
 - `all: true`: every active agent, including unassigned ones.
 

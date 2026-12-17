@@ -10,7 +10,9 @@ import { sendNativeNotification } from "pi-durable-inbox";
 import { TEAM_COMMANDS } from "./commands.ts";
 import { agentsInTeams, resolveAudience } from "./audience.ts";
 import { InboxDelivery } from "./inbox-delivery.ts";
+import { readConsoleAliases } from "./console-alias.ts";
 import { isTeamMessageId, parseInlineMessageId } from "./message-format.ts";
+import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, MAX_SEARCH_PATTERN, searchAgents } from "./search.ts";
 import { beginSessionTransition } from "./session-transition.ts";
 import { normalizeTeamNames, TeamStore } from "./store.ts";
 import { detectTmuxTransport, tmuxPaneExists } from "./tmux.ts";
@@ -463,10 +465,31 @@ export default function teamExtension(pi: ExtensionAPI) {
 	});
 
 	pi.registerTool({
+		name: "team_search_agents",
+		label: "Search team agents",
+		description: "Find active team registrations by a case-insensitive JavaScript regular expression, tested separately against the registered name, Console alias when available, and agent UUID. Users can edit aliases in the Console, and aliases may change more often than registered names. Use | to search for alternatives. Returns matching fields, team tags when present, and UUIDs for addressing. Use team_list_agents instead for roster, liveness, model, or inactive/archived details.",
+		promptSnippet: "Find teammates and their UUIDs by regex on name, Console alias, or UUID",
+		promptGuidelines: ["Prefer team_search_agents for targeted lookup. If results are ambiguous, refine the pattern rather than guessing a recipient."],
+		executionMode: "sequential",
+		parameters: Type.Object({
+			pattern: Type.String({ minLength: 1, maxLength: MAX_SEARCH_PATTERN, description: "Regular expression source without /.../ delimiters, for example ^research|release. Case-insensitive, Unicode-aware." }),
+			limit: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_SEARCH_LIMIT, description: `Maximum results (default ${DEFAULT_SEARCH_LIMIT}). A truncated result means there were more matches.` })),
+		}),
+		async execute(_toolCallId, params, signal) {
+			const roster = await store.listAgents();
+			const aliases = await readConsoleAliases(store.root, roster, signal);
+			return toolResult(await searchAgents(roster.map((agent) => {
+				const alias = aliases.get(agent.agent_id);
+				return alias ? { ...agent, alias } : agent;
+			}), params.pattern, params.limit, signal));
+		},
+	});
+
+	pi.registerTool({
 		name: "team_list_agents",
 		label: "List team agents",
-		description: "List registered team agents, mark this session's entry, and distinguish live, stale, inactive, and archived entries. Live agents include their current provider/model-id if they have reported it. Optionally list only the members of the given teams (any of them).",
-		promptSnippet: "Discover other registered team agents, optionally only those in given teams",
+		description: "Browse the team roster, mark this session's entry, and distinguish live, stale, inactive, and archived entries. Live agents include their current provider/model-id if they have reported it. Optionally list only the members of the given teams (any of them). Use team_search_agents for finding particular agents by name, alias, or UUID.",
+		promptSnippet: "Browse the team roster, optionally by team, including liveness and model information",
 		parameters: Type.Object({
 			teams: Type.Optional(Type.Array(Type.String({ description: "Team slug" }), {
 				description: "Only agents in any of these teams. Omit to list every agent. An empty list is invalid.",

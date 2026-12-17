@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdir, readFile, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
@@ -9,6 +9,7 @@ import { basename, dirname, extname, join, normalize, resolve, sep } from "node:
 import { fileURLToPath } from "node:url";
 
 import { WebSocket, WebSocketServer } from "ws";
+import { isAliasIdentity, MAX_CONSOLE_ALIAS, TEAM_ALIAS_BATCH, TEAM_ALIAS_PATH, TEAM_ALIAS_REQUEST_BYTES, type ConsoleAlias } from "pi-agentic-team/src/console-alias-protocol.ts";
 
 import { atLeast, DEFAULT_EPHEMERAL, hasAgentAccessRules, levelFor, type AgentRef, type Level } from "../access.ts";
 import { LoginThrottle, SessionStore, SESSION_TTL_MS, verifyAgainstDummy, verifyPassword } from "../auth.ts";
@@ -367,8 +368,12 @@ export class Hub {
 		await mkdir(this.options.paths.state, { recursive: true, mode: 0o700 });
 		await chmod(this.options.paths.state, 0o700);
 		await this.claimSocket();
-		this.agentServer = createServer((_req, res) => {
-			res.writeHead(404).end();
+		this.agentServer = createServer((req, res) => {
+			if (req.method !== "POST" || req.url !== TEAM_ALIAS_PATH) {
+				res.writeHead(404).end();
+				return;
+			}
+			void this.handleTeamAliasRequest(req, res);
 		});
 		await new Promise<void>((resolveListen, rejectListen) => {
 			this.agentServer?.once("error", rejectListen);
@@ -714,18 +719,50 @@ export class Hub {
 
 	// ── HTTP ───────────────────────────────────────────────────────────────────
 
+	/** Unix socket only (0700 parent, 0600 socket). This is not a browser API. */
+	private async handleTeamAliasRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+		const root = this.options.registry?.root;
+		if (!root || this.stopped || !this.registryHealthy) {
+			res.writeHead(404, { Connection: "close" }).end();
+			return;
+		}
+		const deadline = setTimeout(() => req.destroy(), 1_000).unref();
+		try {
+			const body: unknown = JSON.parse(await this.readBody(req, TEAM_ALIAS_REQUEST_BYTES));
+			if (!body || typeof body !== "object" || !("registryRoot" in body) || typeof body.registryRoot !== "string" ||
+				!("agents" in body) || !Array.isArray(body.agents) || body.agents.length > TEAM_ALIAS_BATCH || !body.agents.every(isAliasIdentity)) {
+				this.json(res, 400, { error: "Invalid team alias request" }, { Connection: "close" });
+				return;
+			}
+			// Never read a caller-supplied path. Match the directory that actually backs the hub registry.
+			if (body.registryRoot !== await realpath(root).catch(() => undefined) || this.stopped || !this.registryHealthy) {
+				res.writeHead(404, { Connection: "close" }).end();
+				return;
+			}
+			const aliases: ConsoleAlias[] = [];
+			for (const { agent_id, session_id } of body.agents) {
+				if (this.registry.get(session_id)?.registryId !== agent_id) continue;
+				const alias = this.store.registeredAlias(session_id, agent_id);
+				if (alias && alias.length <= MAX_CONSOLE_ALIAS) aliases.push({ agent_id, session_id, alias });
+			}
+			this.json(res, 200, { aliases }, { Connection: "close" });
+		} catch {
+			if (!res.destroyed && !res.headersSent) this.json(res, 400, { error: "Invalid team alias request" }, { Connection: "close" });
+		} finally { clearTimeout(deadline); }
+	}
+
 	private json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string | string[]> = {}): void {
 		res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...SECURITY_HEADERS, ...headers });
 		res.end(JSON.stringify(body));
 	}
 
-	private readBody(req: IncomingMessage): Promise<string> {
+	private readBody(req: IncomingMessage, maxBytes = MAX_JSON_BODY): Promise<string> {
 		return new Promise((resolveBody, rejectBody) => {
 			let size = 0;
 			const chunks: Buffer[] = [];
 			req.on("data", (chunk: Buffer) => {
 				size += chunk.length;
-				if (size > MAX_JSON_BODY) {
+				if (size > maxBytes) {
 					rejectBody(new Error("body too large"));
 					req.destroy();
 					return;
@@ -2159,7 +2196,7 @@ export class Hub {
 			case "alias": {
 				const key = keyOf(message.agentKey);
 				if (!key || typeof message.alias !== "string" || !this.canChat(user.id, key)) return;
-				this.store.setAlias(key, message.alias);
+				this.store.setAlias(key, message.alias, this.registryHealthy ? this.registry.get(key)?.registryId : undefined);
 				this.scheduleAgents();
 				return;
 			}
