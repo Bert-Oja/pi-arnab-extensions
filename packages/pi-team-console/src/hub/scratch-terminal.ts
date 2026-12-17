@@ -93,7 +93,8 @@ export const tmuxTerminal: TerminalTransport = {
 	input: async (pane, input, allowed, signal) => {
 		// Only fixed names or hexadecimal bytes enter the tmux command parser.
 		// No shell, browser-supplied flags, or control/escape bytes from text.
-		const args = "key" in input && KEYS.has(input.key) ? input.key : "text" in input && validText(input.text)
+		// tmux calls Backspace BSpace; an unrecognized name is sent as literal text.
+		const args = "key" in input && KEYS.has(input.key) ? (input.key === "Backspace" ? "BSpace" : input.key) : "text" in input && validText(input.text)
 			? `-H ${Array.from(Buffer.from(input.text), (byte) => byte.toString(16).padStart(2, "0")).join(" ")}` : undefined;
 		if (!args) throw new Error();
 		await paneCommand(pane, (target) => `send-keys -t ${target} ${args}`, allowed, signal);
