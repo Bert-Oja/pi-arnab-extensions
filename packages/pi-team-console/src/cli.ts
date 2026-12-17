@@ -151,7 +151,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
 							result.added.length ? `added ${result.added.join(", ")}` : "",
 							result.removed.length ? `removed ${result.removed.join(", ")} (signed out)` : "",
 							result.passwordChanged.length ? `new password for ${result.passwordChanged.join(", ")} (signed out)` : "",
-							result.googleChanged.length ? "Google sign-in access changed (affected users signed out)" : "",
+							result.googleChanged.length ? "Google sign-in access changed (affected Google sessions signed out)" : "",
 						].filter(Boolean);
 						io.out(`Config reloaded${parts.length ? `: ${parts.join("; ")}` : ""}.\n`);
 						reportGoogle();

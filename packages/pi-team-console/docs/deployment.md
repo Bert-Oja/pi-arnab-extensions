@@ -158,16 +158,18 @@ configuration for arbitrary OAuth providers.
    slash. Omit `<basePath>` for a root mount. For example, for the fictional
    origin `https://console.example.invalid` and mount `/agents`, register
    `https://console.example.invalid/agents/auth/callback/google`. Save the
-   client and copy its client ID and secret.
+   client and download its Web application credential JSON.
 3. Set `server.publicUrl` to the browser-facing origin (scheme, host, and port
    if needed), not the mount path or the hub's internal listen address. An
    optional trailing `/` is normalized away. Use HTTPS with `server.secure`
    set to `true`; use HTTP on localhost only for isolated development.
-4. Set `oauth.providers.google.clientId` and put only the plain client secret
-   (not JSON) in the file named by `oauth.providers.google.clientSecretFile`.
-   Use an absolute path and make the file readable and writable only by the
-   account running the hub (mode `0600`). Do not put the secret in the config
-   or commit it to source control.
+4. Set `oauth.providers.google.clientCredentialsFile` to the absolute path of
+   the downloaded JSON. Use a regular file owned by the account running the
+   hub (mode `0600`, not a symlink). The Console reads `web.client_id` and
+   `web.client_secret`; it does not use the download's callback URLs or
+   endpoints. Do not paste the JSON into `config.json` or commit it to source
+   control. A separate service that uses the same Web client should have its
+   own protected credential copy and its own exact redirect URI registered.
 5. Add the authorized addresses to `users.<id>.emails` and restart the hub.
    Use only verified Gmail or Google Workspace addresses for which Google is
    authoritative. A user can have `emails` only, `passwordHash` only, or both.
@@ -181,8 +183,7 @@ Illustrative config fragment (all values are fictional):
   "oauth": {
     "providers": {
       "google": {
-        "clientId": "example.apps.googleusercontent.com",
-        "clientSecretFile": "/path/to/console-secrets/google-client-secret"
+        "clientCredentialsFile": "/path/to/console-secrets/google-web-client.json"
       }
     }
   },
@@ -201,11 +202,24 @@ subject (the stable account ID) to the approved address. Subsequent sign-ins
 still require an approved email. Removing an email from a user's allowlist
 signs that user out and revokes Web Push subscriptions created through the
 revoked Google sign-in. They can still sign in with a configured password, even
-if Google is unreachable or the secret file is unavailable. Keep
+if Google is unreachable or the credential file is unavailable. Keep
 `state/oauth-bindings.json` with the Console's private state when backing up or migrating: deleting it would allow
 a different Google account to enroll for a previously pinned address. If an
 address is reassigned, use a different approved address or password instead
 of deleting the bindings.
+
+**Migrating from split credentials:** The old `clientId` and
+`clientSecretFile` settings are no longer accepted. Stage an owner-only Web
+client JSON and a copy of the new config with both old settings replaced by
+`clientCredentialsFile`. Switch to the new code and config together when
+restarting the hub; keep the old config and credential file for rollback to
+the old code. Do not delete or recreate `state/oauth-bindings.json`.
+
+For a credential rotation, register every consumer's exact callback on the
+new Web client and verify a complete sign-in on each service before revoking
+the old credentials. The same client ID, callback, and email allowlist keep
+existing Console Google sessions valid; a new client ID requires those users
+to sign in again. Password sessions are not tied to the Google client.
 
 ## Security model
 

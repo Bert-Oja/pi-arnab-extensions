@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,8 +14,13 @@ import { fakeGoogle, GOOGLE_FIXTURE_CLIENT, GOOGLE_FIXTURE_SECRET } from "./goog
 import { Client } from "./helpers.ts";
 import type { HubToBrowser } from "../src/protocol.ts";
 
-const OAUTH = { providers: { google: { clientId: GOOGLE_FIXTURE_CLIENT, clientSecretFile: "/fixture/secret" } } };
+const OAUTH = { providers: { google: { clientCredentialsFile: "/fixture/google-web.json" } } };
 const origin = "http://127.0.0.1";
+const webClient = (clientId = GOOGLE_FIXTURE_CLIENT, secret = GOOGLE_FIXTURE_SECRET) => JSON.stringify({ web: {
+	client_id: clientId, client_secret: secret, project_id: "fixture-project",
+	auth_uri: "https://ignored.example.invalid/authorize", token_uri: "https://ignored.example.invalid/token",
+	redirect_uris: ["https://ignored.example.invalid/not-the-console-callback"],
+} });
 
 test("Google config is optional, strict, case-insensitive and uses the exact configured origin and mount", () => {
 	const configured = parseConfig({ server: { secure: true, publicUrl: "https://console.example.org/", basePath: "/tools/agents/" }, oauth: OAUTH,
@@ -31,7 +37,9 @@ test("Google config is optional, strict, case-insensitive and uses the exact con
 	}
 	assert.throws(() => parseConfig({ server: { publicUrl: "https://example.org" }, oauth: OAUTH }), /secure/);
 	for (const oauth of [{}, { providers: { other: {} } }, { providers: { google: { ...OAUTH.providers.google, clientSecret: "bad" } } },
-		{ providers: { google: { ...OAUTH.providers.google, clientSecretFile: "relative" } } }]) {
+		{ providers: { google: { clientCredentialsFile: "relative" } } },
+		{ providers: { google: { clientCredentialsFile: "/fixture/line\nbreak" } } },
+		{ providers: { google: { clientId: GOOGLE_FIXTURE_CLIENT, clientSecretFile: "/fixture/old-secret" } } }]) {
 		assert.throws(() => parseConfig({ server: { publicUrl: origin }, oauth }), /oauth/);
 	}
 	assert.throws(() => parseConfig({ server: { publicUrl: origin }, oauth: OAUTH, users: { noMethod: {} } }), /passwordHash/);
@@ -39,34 +47,50 @@ test("Google config is optional, strict, case-insensitive and uses the exact con
 	assert.throws(() => parseConfig({ server: { publicUrl: origin }, oauth: OAUTH, users: { a: { emails: ["member@example.org"] }, b: { emails: ["MEMBER@example.ORG"] } } }), /unique/);
 });
 
-test("Google secret must be an owner-only plain regular file", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "console-oidc-secret-"));
+test("Google requires an owner-only regular Web client JSON; errors omit values and paths", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "console-oidc-credential-"));
 	t.after(() => rm(dir, { recursive: true, force: true }));
-	const secret = join(dir, "secret");
-	const configAt = (clientSecretFile: string) => parseConfig({ server: { publicUrl: origin },
-		oauth: { providers: { google: { clientId: GOOGLE_FIXTURE_CLIENT, clientSecretFile } } } });
-	await writeFile(secret, GOOGLE_FIXTURE_SECRET, { mode: 0o644 });
-	await assert.rejects(GoogleOAuth.open(configAt(secret)), /owner-only/);
-	await chmod(secret, 0o600);
+	const credential = join(dir, "client.json");
+	const configAt = (clientCredentialsFile: string) => parseConfig({ server: { publicUrl: origin },
+		oauth: { providers: { google: { clientCredentialsFile } } } });
+	await assert.rejects(GoogleOAuth.open(configAt(credential)), /owner-only/);
+	await writeFile(credential, webClient(), { mode: 0o644 });
+	await assert.rejects(GoogleOAuth.open(configAt(credential)), /owner-only/);
+	await chmod(credential, 0o600);
 	const linked = join(dir, "linked");
-	await symlink(secret, linked);
+	await symlink(credential, linked);
 	await assert.rejects(GoogleOAuth.open(configAt(linked)), /regular file/);
 	await assert.rejects(GoogleOAuth.open(configAt(dir)), /regular file/);
-	await writeFile(secret, '{"secret":"fixture"}\nsecond-line');
-	await assert.rejects(GoogleOAuth.open(configAt(secret)), /just the secret/);
-	await writeFile(secret, `${GOOGLE_FIXTURE_SECRET}\n`);
-	assert.ok(await GoogleOAuth.open(configAt(secret)));
+	for (const bad of [
+		GOOGLE_FIXTURE_SECRET,
+		`{"web":{"client_secret":"${GOOGLE_FIXTURE_SECRET}"`,
+		webClient("not-a-google-client"), webClient(GOOGLE_FIXTURE_CLIENT, ""), webClient(GOOGLE_FIXTURE_CLIENT, "white space"),
+		'{"web":{"client_id":7,"client_secret":false}}', '{"web":null}', '{"web":[]}', '{"installed":{}}',
+		webClient().padEnd(16 * 1024 + 1),
+	]) {
+		await writeFile(credential, bad);
+		await assert.rejects(GoogleOAuth.open(configAt(credential)), (error: Error) =>
+			/web\.client_id and web\.client_secret/.test(error.message) &&
+			!error.message.includes(GOOGLE_FIXTURE_SECRET) && !error.message.includes(credential));
+	}
+	await writeFile(credential, `${webClient()}\n`);
+	const cfg = configAt(credential);
+	cfg.users.member = { displayName: "Member", emails: ["member@example.org"] };
+	const google = await GoogleOAuth.open(cfg);
+	assert.ok(google);
+	const oldPolicy = createHash("sha256").update(JSON.stringify([GOOGLE_FIXTURE_CLIENT, `${origin}/auth/callback/google`, ["member@example.org"]])).digest("hex");
+	assert.equal(google.sessionPolicy(cfg, "member"), oldPolicy, "pre-migration session digests remain compatible");
 });
 
 async function fixture(t: TestContext, basePath = "/") {
 	const dir = await mkdtemp(join(tmpdir(), "console-oidc-"));
-	const secret = join(dir, "secret");
+	const credential = join(dir, "client.json");
 	const provider = await fakeGoogle();
-	await writeFile(secret, GOOGLE_FIXTURE_SECRET, { mode: 0o600 });
+	await writeFile(credential, webClient(), { mode: 0o600 });
 	const paths = consolePaths(dir);
 	const password = "fixture-password-123";
 	const config = parseConfig({ server: { port: 0, publicUrl: origin, basePath }, oauth: {
-		providers: { google: { clientId: GOOGLE_FIXTURE_CLIENT, clientSecretFile: secret } },
+		providers: { google: { clientCredentialsFile: credential } },
 	}, users: { member: { emails: ["member@example.org"] }, both: { emails: ["both@gmail.com"], passwordHash: await hashPassword(password) },
 		fallback: { passwordHash: await hashPassword(password) } } });
 	const create = (next: ConsoleConfig) => new Hub({ config: next, paths, googleIssuer: provider.issuer, vendor: {} });
@@ -90,7 +114,7 @@ async function fixture(t: TestContext, basePath = "/") {
 	const finish = (callback: URL, cookie: string) => fetch(endpoint(`/auth/callback/google${callback.search}`), { headers: { Cookie: cookie }, redirect: "manual" });
 	const passwordLogin = (user: string) => fetch(endpoint("/api/login"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user, password }) });
 	const me = (cookie: string) => fetch(endpoint("/api/me"), { headers: { Cookie: cookie } });
-	return { get hub() { return hub; }, paths, provider, config, endpoint, start, finish, passwordLogin, me,
+	return { get hub() { return hub; }, credential, paths, provider, config, endpoint, start, finish, passwordLogin, me,
 		restart: async (next = config) => { await hub.stop(); hub = create(next); await hub.start(); } };
 }
 
@@ -230,16 +254,57 @@ test("Google pins the subject across restarts; revocation blocks in-flight and s
 	assert.equal((await fx.passwordLogin("fallback")).status, 200);
 });
 
-test("a broken Google secret leaves password sign-in available on startup and does not replace a working reload", async (t) => {
+test("credential rotation reads the file again and scopes revocation to the old Google client", async (t) => {
 	const fx = await fixture(t);
-	const { clientSecretFile } = fx.config.oauth!.providers.google;
-	await chmod(clientSecretFile, 0o644);
+	fx.provider.controls.claims = { email: "both@gmail.com" };
+	const signIn = async () => {
+		const attempt = await fx.start();
+		return session(await fx.finish(attempt.callback, attempt.cookie));
+	};
+	const passwordCookie = session(await fx.passwordLogin("both"));
+	const originalCookie = await signIn();
+	const pending = await fx.start();
+	await subscribe(fx, originalCookie, "old-client-fixture");
+	await subscribe(fx, passwordCookie, "password-kept-fixture");
+
+	fx.provider.controls.clientSecret = "rotated-fixture-secret";
+	await writeFile(fx.credential, webClient(GOOGLE_FIXTURE_CLIENT, fx.provider.controls.clientSecret));
+	assert.deepEqual((await fx.hub.reloadConfig(fx.config)).googleChanged, []);
+	denied(await fx.finish(pending.callback, pending.cookie));
+	assert.equal((await fx.me(originalCookie)).status, 200, "same client ID does not revoke existing sessions");
+	assert.equal((await fx.me(await signIn())).status, 200, "new secret is used for new exchanges");
+
+	fx.provider.controls.clientId = "rotated-fixture.apps.googleusercontent.com";
+	await writeFile(fx.credential, webClient(fx.provider.controls.clientId, fx.provider.controls.clientSecret));
+	assert.deepEqual((await fx.hub.reloadConfig(fx.config)).googleChanged.sort(), ["both", "member"]);
+	assert.equal((await fx.me(originalCookie)).status, 401);
+	assert.equal((await fx.me(passwordCookie)).status, 200);
+	const rotatedCookie = await signIn();
+	await fx.restart();
+	assert.equal((await fx.me(rotatedCookie)).status, 200);
+	const persistedPush = await readFile(fx.paths.pushFile, "utf8");
+	assert.doesNotMatch(persistedPush, /old-client-fixture/);
+	assert.match(persistedPush, /password-kept-fixture/);
+
+	fx.provider.controls.clientId = GOOGLE_FIXTURE_CLIENT;
+	fx.provider.controls.clientSecret = GOOGLE_FIXTURE_SECRET;
+	await writeFile(fx.credential, webClient());
+	await fx.restart();
+	assert.equal((await fx.me(rotatedCookie)).status, 401);
+	assert.equal((await fx.me(originalCookie)).status, 401, "rollback cannot revive a revoked session");
+	assert.equal((await fx.me(passwordCookie)).status, 200);
+	assert.equal((await fx.me(await signIn())).status, 200, "rollback allows a fresh sign-in");
+});
+
+test("a broken Google credential file leaves password sign-in available on startup and does not replace a working reload", async (t) => {
+	const fx = await fixture(t);
+	await chmod(fx.credential, 0o644);
 	await assert.rejects(fx.hub.reloadConfig(fx.config), /owner-only/);
 	assert.deepEqual(await (await fetch(fx.endpoint("/api/auth/options"))).json(), { google: true });
 	await fx.restart();
 	assert.deepEqual(await (await fetch(fx.endpoint("/api/auth/options"))).json(), { google: false });
 	assert.equal((await fx.passwordLogin("fallback")).status, 200);
-	await chmod(clientSecretFile, 0o600);
+	await chmod(fx.credential, 0o600);
 	await fx.hub.reloadConfig(fx.config);
 	assert.deepEqual(await (await fetch(fx.endpoint("/api/auth/options"))).json(), { google: true });
 	const impossible = { ...fx.config, server: { ...fx.config.server, basePath: "/changed", publicUrl: "http://localhost:7676" } };

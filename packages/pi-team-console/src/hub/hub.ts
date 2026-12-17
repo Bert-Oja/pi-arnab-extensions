@@ -44,7 +44,7 @@ import { StatsRunner } from "./stats.ts";
 import type { RunSource } from "./stats.ts";
 import { renderIndex, renderManifest } from "./branding.ts";
 import { browserTarget } from "./mount.ts";
-import { GOOGLE_FLOW_SECONDS, GoogleBindings, GoogleOAuth, googleSessionPolicy } from "./google-oauth.ts";
+import { GOOGLE_FLOW_SECONDS, GoogleBindings, GoogleOAuth } from "./google-oauth.ts";
 import { scrubSecrets } from "./scrub.ts";
 import { PushInputError, PushService } from "./push.ts";
 import type { PushCategory } from "./push.ts";
@@ -363,7 +363,7 @@ export class Hub {
 			this.google = await GoogleOAuth.open(this.options.config, this.options.googleIssuer);
 		} catch (error) {
 			if (!(error instanceof ConfigError) || !Object.values(this.options.config.users).some((user) => user.passwordHash)) throw error;
-			console.error("[pi-team-console] Google sign-in disabled: check the client secret file and reload. Password sign-in remains available.");
+			console.error("[pi-team-console] Google sign-in disabled: check the Web client credential file and reload. Password sign-in remains available.");
 		}
 		await mkdir(this.options.paths.state, { recursive: true, mode: 0o700 });
 		await chmod(this.options.paths.state, 0o700);
@@ -388,14 +388,14 @@ export class Hub {
 		this.push = await PushService.open(this.options.paths.pushFile, {
 			scope: this.mountRoot,
 			allows: (id, policy) => Object.hasOwn(this.options.config.users, id) &&
-				(policy === undefined || policy === googleSessionPolicy(this.options.config, id)),
+				(policy === undefined || policy === this.google?.sessionPolicy(this.options.config, id)),
 			...(this.options.pushSend ? { sender: this.options.pushSend } : {}),
 			...(this.options.pushHosts ? { hostSuffixes: this.options.pushHosts } : {}),
 		});
 		await this.push.pruneAccess();
 		this.store.pruneCleared(Object.keys(this.options.config.users));
 		await this.sessions.load();
-		await this.sessions.pruneGoogle((id) => googleSessionPolicy(this.options.config, id));
+		await this.sessions.pruneGoogle((id) => this.google?.sessionPolicy(this.options.config, id));
 		await this.refreshRegistry();
 		await this.pruneStaleAgents();
 
@@ -479,6 +479,9 @@ export class Hub {
 			throw new ConfigError("Restart the hub to apply changes to both OAuth and the listener");
 		}
 		const provider = effective.oauth ? await GoogleOAuth.open(effective, this.options.googleIssuer) : undefined;
+		if (restartRequired && provider && !this.google?.matches(provider)) {
+			throw new ConfigError("Restart the hub to apply changes to both OAuth and the listener");
+		}
 		const apply = () => this.publishConfig(previous, effective, provider, restartRequired);
 		return previous.oauth || next.oauth ? this.googleBindings.serialize(apply) : apply();
 	}
@@ -489,19 +492,21 @@ export class Hub {
 		const removed = Object.keys(previous.users).filter((id) => !Object.hasOwn(next.users, id));
 		const passwordChanged = Object.keys(next.users).filter((id) => Object.hasOwn(previous.users, id) && previous.users[id]?.passwordHash !== next.users[id]?.passwordHash);
 		const googleChanged = Object.keys(next.users).filter((id) => {
-			const old = googleSessionPolicy(previous, id);
-			return old !== undefined && old !== googleSessionPolicy(next, id);
+			const old = this.google?.sessionPolicy(previous, id);
+			return old !== undefined && old !== provider?.sessionPolicy(next, id);
 		});
 		this.options.config = next;
 		if (!this.google?.matches(provider)) this.google = provider;
-		const signedOut = new Set([...removed, ...passwordChanged, ...googleChanged]);
-		const revokeSessions = this.sessions.destroyUsers(signedOut);
+		const revokeSessions = Promise.all([
+			this.sessions.destroyUsers(new Set([...removed, ...passwordChanged])),
+			this.sessions.pruneGoogle((id) => this.google?.sessionPolicy(next, id)),
+		]);
 		for (const browser of this.browsers) {
+			if (!this.browserAuthenticated(browser)) continue;
 			const { id } = browser.user;
-			if (signedOut.has(id)) this.signOutBrowser(browser);
-			else if (JSON.stringify(previous.access.users[id]?.modelSwitch) !== JSON.stringify(next.access.users[id]?.modelSwitch)) {
+			if (JSON.stringify(previous.access.users[id]?.modelSwitch) !== JSON.stringify(next.access.users[id]?.modelSwitch)) {
 				const revision = this.modelSwitchRevision(id);
-				if (this.browserAuthenticated(browser)) this.send(browser.ws, { type: "modelSwitchPolicy", ...(revision ? { revision } : {}) });
+				this.send(browser.ws, { type: "modelSwitchPolicy", ...(revision ? { revision } : {}) });
 			}
 		}
 		this.store.setMaxMessages(next.history.maxMessagesPerAgent);
@@ -792,7 +797,7 @@ export class Hub {
 	}
 
 	private sessionUser(token: string | undefined): string | undefined {
-		return this.sessions.get(token, (id) => googleSessionPolicy(this.options.config, id));
+		return this.sessions.get(token, (id) => this.google?.sessionPolicy(this.options.config, id));
 	}
 
 	private sessionCookie(token: string, maxAgeSeconds: number): string {
@@ -888,7 +893,7 @@ export class Hub {
 			if (identity && google === this.google && !this.stopped) {
 				const config = this.options.config;
 				const id = Object.keys(config.users).find((id) => config.users[id]?.emails?.includes(identity.email));
-				const policy = id && googleSessionPolicy(config, id);
+				const policy = id && google.sessionPolicy(config, id);
 				if (id && policy) {
 					const stillAllowed = () => google === this.google && config === this.options.config && !this.stopped;
 					if (await this.googleBindings.bind(identity, stillAllowed) && stillAllowed()) {

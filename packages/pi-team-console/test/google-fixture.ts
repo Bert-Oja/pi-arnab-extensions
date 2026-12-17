@@ -13,6 +13,8 @@ export async function fakeGoogle() {
 	let nextCode = 0;
 	let issuer = "";
 	const controls = {
+		clientId: GOOGLE_FIXTURE_CLIENT,
+		clientSecret: GOOGLE_FIXTURE_SECRET,
 		claims: {} as Record<string, unknown>,
 		badSignature: false,
 		badVerifier: false,
@@ -50,7 +52,8 @@ export async function fakeGoogle() {
 			const code = body.get("code") ?? "";
 			const auth = codes.get(code);
 			codes.delete(code);
-			if (!auth || body.get("client_secret") !== GOOGLE_FIXTURE_SECRET || body.get("client_id") !== GOOGLE_FIXTURE_CLIENT ||
+			if (!auth || body.get("client_secret") !== controls.clientSecret || body.get("client_id") !== controls.clientId ||
+				auth.get("client_id") !== controls.clientId ||
 				body.get("grant_type") !== "authorization_code" || auth.get("redirect_uri") !== body.get("redirect_uri") ||
 				!body.get("code_verifier") || auth.get("code_challenge_method") !== "S256" || controls.badVerifier ||
 				auth.get("code_challenge") !== createHash("sha256").update(body.get("code_verifier")!).digest("base64url")) {
@@ -58,7 +61,7 @@ export async function fakeGoogle() {
 			}
 			await controls.beforeToken?.();
 			const now = Math.floor(Date.now() / 1000);
-			const payload = { iss: issuer, aud: GOOGLE_FIXTURE_CLIENT, sub: "fixture-subject", nonce: auth.get("nonce"), iat: now, exp: now + 300,
+			const payload = { iss: issuer, aud: controls.clientId, sub: "fixture-subject", nonce: auth.get("nonce"), iat: now, exp: now + 300,
 				email: "MEMBER@EXAMPLE.ORG", email_verified: true, hd: "example.org", ...controls.claims };
 			const unsigned = `${b64({ alg: "RS256", kid: "fixture" })}.${b64(payload)}`;
 			const signature = sign("RSA-SHA256", Buffer.from(unsigned), controls.badSignature ? badKey.privateKey : key.privateKey).toString("base64url");

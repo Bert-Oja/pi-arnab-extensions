@@ -14,8 +14,7 @@ export interface ConsoleUser {
 }
 
 export interface GoogleOAuthConfig {
-	clientId: string;
-	clientSecretFile: string;
+	clientCredentialsFile: string;
 }
 
 /** One source of server stats: a command that prints meters as JSON, or a built-in reader. */
@@ -194,13 +193,12 @@ function parseOAuth(raw: unknown, publicUrl: string | undefined, secure: boolean
 	if (!publicUrl || secure !== publicUrl.startsWith("https:")) {
 		throw new ConfigError("OAuth requires server.publicUrl with matching server.secure (true for HTTPS)");
 	}
-	const { clientId, clientSecretFile } = raw.providers.google;
-	if (Object.keys(raw.providers.google).length !== 2 || typeof clientId !== "string" || clientId.length > 256 ||
-		!/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId) ||
-		typeof clientSecretFile !== "string" || !isAbsolute(clientSecretFile) || /[\x00-\x1f\x7f]/.test(clientSecretFile)) {
-		throw new ConfigError("oauth.providers.google requires a Google OAuth clientId and an absolute clientSecretFile path");
+	const { clientCredentialsFile } = raw.providers.google;
+	if (Object.keys(raw.providers.google).length !== 1 || typeof clientCredentialsFile !== "string" ||
+		!isAbsolute(clientCredentialsFile) || /[\x00-\x1f\x7f]/.test(clientCredentialsFile)) {
+		throw new ConfigError("oauth.providers.google requires only an absolute clientCredentialsFile path to a Google Web client JSON (replaces clientId and clientSecretFile)");
 	}
-	return { providers: { google: { clientId, clientSecretFile } } };
+	return { providers: { google: { clientCredentialsFile } } };
 }
 
 const EMAIL_ADDRESS = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}$/i;

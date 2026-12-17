@@ -9,6 +9,7 @@ const GOOGLE_ISSUER = "https://accounts.google.com";
 export const GOOGLE_FLOW_SECONDS = 300;
 const LIMIT = 128;
 const MAX_EXCHANGES = 16;
+const MAX_CLIENT_FILE = 16 * 1024;
 const RANDOM_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -18,30 +19,35 @@ export function googleCallback(config: ConsoleConfig): string | undefined {
 	return config.oauth && publicUrl ? `${publicUrl}${basePath === "/" ? "" : basePath}/auth/callback/google` : undefined;
 }
 
-/** Invalidates Google sessions on an enrollment change even across hub restarts. Legacy password sessions have no such tag. */
-export function googleSessionPolicy(config: ConsoleConfig, id: string): string | undefined {
-	const provider = config.oauth?.providers.google;
-	const callback = googleCallback(config);
-	const emails = config.users[id]?.emails;
-	return provider && callback && emails?.length ? digest(JSON.stringify([provider.clientId, callback, [...emails].sort()])) : undefined;
-}
-
-async function readClientSecret(file: string): Promise<string> {
+async function readClientCredentials(file: string): Promise<{ clientId: string; secret: string }> {
 	try {
 		const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 		try {
 			const stat = await handle.stat();
-			if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0 || stat.size > 4096) throw new Error();
-			const buf = Buffer.alloc(4097);
-			const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
-			const secret = buf.subarray(0, bytesRead).toString("utf8").trim();
-			if (bytesRead > 4096 || !/^[\x21-\x7e]+$/.test(secret)) throw new Error();
-			return secret;
+			if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0 || stat.size > MAX_CLIENT_FILE) throw new Error();
+			const buf = Buffer.alloc(MAX_CLIENT_FILE + 1);
+			let length = 0;
+			while (length < buf.length) {
+				const { bytesRead } = await handle.read(buf, length, buf.length - length, length);
+				if (!bytesRead) break;
+				length += bytesRead;
+			}
+			if (length > MAX_CLIENT_FILE) throw new Error();
+			const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buf.subarray(0, length)));
+			if (!data || typeof data !== "object" || !("web" in data) || Object.keys(data).length !== 1) throw new Error();
+			const { web } = data;
+			if (!web || typeof web !== "object" || Array.isArray(web) || !("client_id" in web) || !("client_secret" in web)) throw new Error();
+			const { client_id: clientId, client_secret: secret } = web;
+			if (typeof clientId !== "string" || clientId.length > 256 || !/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId) ||
+				typeof secret !== "string" || secret.length > 1024 || !/^[\x21-\x7e]+$/.test(secret)) throw new Error();
+			// Other download fields (including endpoints, origins, and redirect URIs) cannot change hub policy.
+			return { clientId, secret };
 		} finally {
 			await handle.close();
 		}
 	} catch {
-		throw new ConfigError("Google OAuth client secret must be a readable owner-only regular file containing just the secret");
+		// File-system and JSON parse errors can reveal paths or excerpts of the credential file.
+		throw new ConfigError("Google OAuth clientCredentialsFile must be a readable owner-only regular file (max 16 KiB) containing Google Web client JSON with web.client_id and web.client_secret");
 	}
 }
 
@@ -82,7 +88,14 @@ export class GoogleOAuth {
 		const redirectUri = googleCallback(config);
 		const provider = config.oauth?.providers.google;
 		if (!redirectUri || !provider) return undefined;
-		return new GoogleOAuth(redirectUri, provider.clientId, await readClientSecret(provider.clientSecretFile), issuer, now);
+		const { clientId, secret } = await readClientCredentials(provider.clientCredentialsFile);
+		return new GoogleOAuth(redirectUri, clientId, secret, issuer, now);
+	}
+
+	/** Bind sessions to the loaded client, not the credential path. Keep existing policy digests compatible. */
+	sessionPolicy(config: ConsoleConfig, id: string): string | undefined {
+		const emails = Object.hasOwn(config.users, id) ? config.users[id]?.emails : undefined;
+		return emails?.length ? digest(JSON.stringify([this.clientId, this.redirectUri, [...emails].sort()])) : undefined;
 	}
 
 	matches(next: GoogleOAuth | undefined): boolean {
