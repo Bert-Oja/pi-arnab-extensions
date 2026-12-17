@@ -215,7 +215,10 @@ cannot detect all local activity: wait for interactive `!` shell commands and
 untracked third-party extension work to finish before confirming.
 
 Open the same menu to see how many agents are waiting, reloading, reloaded,
-skipped, or unconfirmed. **Cancel waiting reloads** leaves any reload already
+skipped, or unconfirmed. Waiting agents are listed by name with the reason the
+hub or bridge reported, such as an open Pi prompt or an unsent terminal draft.
+The draft itself is never sent. Older bridges may only report that they're busy.
+**Cancel waiting reloads** leaves any reload already
 offered alone. An agent that disconnects or loses eligibility while waiting is
 skipped. Waiting requests expire after 15 minutes and are not persisted through
 a hub restart. Closing the dialog or reconnecting the browser does not

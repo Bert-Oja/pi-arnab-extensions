@@ -61,14 +61,16 @@ test("local busy replies are retried after a delay; revoked or expired work is n
 	const issued: ReloadAgent[] = [];
 	const queue = new ReloadQueue({
 		now: () => now,
-		inspect: (_owner, entry) => revoked ? "skip" : entry.pid === 101 ? { bridge, dispatch: (message) => issued.push(message) } : "wait",
+		inspect: (_owner, entry) => revoked ? "skip" : entry.pid === 101 ? { bridge, dispatch: (message) => issued.push(message) } : { wait: "prompt" },
 		onChange: () => {},
 	});
 	t.after(() => queue.close());
 	const second = { ...target, key: "second", pid: 102 };
 	assert.ok(queue.start("b1", "operator", [target, second]));
-	queue.reply(target, bridge, { type: "reloadAgentResult", requestId: issued[0]!.requestId, status: "busy" });
+	queue.reply(target, bridge, { type: "reloadAgentResult", requestId: issued[0]!.requestId, status: "busy", blocker: "draft" });
 	assert.equal(queue.status("operator")?.waiting, 2);
+	assert.deepEqual(queue.waiting("operator").map(({ reason }) => reason), ["draft", "prompt"]);
+	assert.deepEqual(queue.waiting("other-user"), []);
 	assert.equal(issued.length, 1);
 	now = 2000;
 	queue.step();

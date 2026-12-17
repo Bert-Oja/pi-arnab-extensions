@@ -19,7 +19,7 @@ import { isThinkingLevel, MAX_MODEL_FAVORITES, MAX_MODEL_OPTIONS, parseModelPres
 import { allowsModelSwitch, webModelArgs } from "../model-switch.ts";
 import { loadTeamLayout, projectTeamLayout, type TeamLayout } from "../team-layout.ts";
 import { isSubagentTool, MAX_SUBAGENT_MODELS, reportedModelRef, subagentModelText } from "../subagent-model.ts";
-import { MARK_DETAILS_MAX, MARK_TITLE_MAX, PROTOCOL_VERSION, STATUS_ITEMS_MAX, TASK_ITEMS_MAX, NOTE_BODY_MAX, TOOL_DETAIL_MAX, excerpt } from "../protocol.ts";
+import { MARK_DETAILS_MAX, MARK_TITLE_MAX, PROTOCOL_VERSION, STATUS_ITEMS_MAX, TASK_ITEMS_MAX, NOTE_BODY_MAX, TOOL_DETAIL_MAX, excerpt, isReloadBlocker } from "../protocol.ts";
 import type {
 	AgentState,
 	StatusItem,
@@ -1719,15 +1719,26 @@ export class Hub {
 		if (!this.canManageReloads(owner) || !this.registryHealthy || registration?.status !== "active" ||
 			registration.registryId !== target.registryId || !agent || agent.pid !== target.pid ||
 			agent.ws.readyState !== WebSocket.OPEN || typeof agent.status.reloadReady !== "boolean" || !this.canChat(owner, target.key)) return "skip" as const;
-		if (!agent.status.reloadReady || agent.status.busy || agent.status.waitingForInput || (agent.status.subagents ?? 0) > 0 ||
-			this.sessionClosing(target.key) || this.sendingPrompts.has(target.key)) return "wait" as const;
+		if (this.sessionClosing(target.key)) return { wait: "session-change" } as const;
+		if (agent.status.waitingForInput) return { wait: "prompt" } as const;
+		if (!agent.status.reloadReady && isReloadBlocker(agent.status.reloadBlocker)) return { wait: agent.status.reloadBlocker };
+		if ((agent.status.subagents ?? 0) > 0) return { wait: "subagents" } as const;
+		if (this.sendingPrompts.has(target.key)) return { wait: "queued-messages" } as const;
+		if (!agent.status.reloadReady || agent.status.busy) return { wait: "idle-check" } as const;
 		return { bridge: agent.ws, dispatch: (message: Extract<HubToBridge, { type: "reloadAgent" }>) => this.send(agent.ws, message) };
 	}
 
 	private reloadStatus(user: string): ReloadAgentsUpdate {
 		const enabled = this.canManageReloads(user);
 		const batch = enabled ? this.reloadQueue.status(user) : undefined;
-		return { type: "reloadAgents", enabled, ...(batch ? { batch } : {}) };
+		if (!batch) return { type: "reloadAgents", enabled };
+		const waitingAgents: NonNullable<ReloadAgentsUpdate["waitingAgents"]> = [];
+		if (this.registryHealthy) for (const target of this.reloadQueue.waiting(user)) {
+			const agent = this.registry.get(target.key);
+			if (agent?.status !== "active" || agent.registryId !== target.registryId || !this.canChat(user, target.key)) continue;
+			waitingAgents.push({ label: (this.store.alias(target.key) || agent.name).slice(0, 120), reason: target.reason });
+		}
+		return { type: "reloadAgents", enabled, batch, ...(waitingAgents.length ? { waitingAgents } : {}) };
 	}
 
 	private broadcastReloadStatus(owner?: string): void {
@@ -1751,7 +1762,7 @@ export class Hub {
 				const target = { key, registryId: registration.registryId, pid };
 				const state = this.inspectReloadTarget(owner, target);
 				if (state === "skip") continue;
-				if (state === "wait") busy++;
+				if ("wait" in state) busy++;
 				targets.push(target);
 				if (targets.length > RELOAD_MAX_AGENTS) return respond({ error: `A batch can include at most ${RELOAD_MAX_AGENTS} agents.` });
 			}

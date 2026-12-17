@@ -18,7 +18,7 @@ import { STATUS_ITEMS_MAX } from "../protocol.ts";
 import { MAX_MODEL_OPTIONS, parseModelPreset } from "../model-picker.ts";
 import { allowsModelSwitch, isModelSwitchList, webModelArgs } from "../model-switch.ts";
 import { TaskReader, taskFileCandidates } from "./tasks.ts";
-import type { AgentStatus, ModelReply, ModelRequest, PromptFromWeb, ReloadAgent, ReloadAgentReply, SessionCloseReply, StatusItem, TaskItem } from "../protocol.ts";
+import type { AgentStatus, ModelReply, ModelRequest, PromptFromWeb, ReloadAgent, ReloadAgentReply, ReloadBlocker, SessionCloseReply, StatusItem, TaskItem } from "../protocol.ts";
 import { tmuxHint } from "../tmux.ts";
 import { BridgeClient } from "./client.ts";
 import { createModelCatalogRefresher } from "./model-catalog.ts";
@@ -169,12 +169,14 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		} catch {
 			thinking = undefined;
 		}
+		const reloadSupported = canMaintenanceReload(ctx);
+		const reloadBlocker = reloadSupported ? maintenanceBlocker(ctx) : null;
 		// Compaction spends tokens and can run while no turn is active, so it reads as working.
 		return {
 			modelPicker: true,
 			modelSwitchPolicy: true,
 			sessionClose: !!ctx && canRequestShutdown(ctx),
-			...(canMaintenanceReload(ctx) ? { reloadReady: idleForMaintenance(ctx) } : {}),
+			...(reloadSupported ? { reloadReady: reloadBlocker === null, reloadBlocker } : {}),
 			busy: working(),
 			waitingForInput,
 			activity: compacting ? "compacting context…" : activity,
@@ -554,17 +556,27 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 			bridgeAllowed(ctx) && typeof ctx.isIdle === "function" && typeof ctx.hasPendingMessages === "function";
 	}
 
-	function idleForMaintenance(ctx: AnyCtx, checkDraft = false): boolean {
+	function maintenanceBlocker(ctx: AnyCtx, checkLocal = false): ReloadBlocker | null {
 		try {
-			return canMaintenanceReload(ctx) && !!sessionId &&
-				!working() && !waitingForInput && !applyingModel && !closingSession && !reloadPending &&
-				subagents.size === 0 && queuedSubagents.size === 0 && activeWorkflows.size === 0 &&
-				ctx.isIdle() === true && ctx.hasPendingMessages() === false && (!checkDraft || ctx.mode !== "tui" || ctx.ui.getEditorText() === "");
-		} catch { return false; }
+			if (!canMaintenanceReload(ctx) || !sessionId) return "idle-check";
+			if (waitingForInput) return "prompt";
+			if (compacting) return "compaction";
+			if (busy) return "turn";
+			if (closingSession || (checkLocal && sessionTransitionInProgress(sessionId))) return "session-change";
+			if (applyingModel) return "model-change";
+			if (reloadPending) return "another-reload";
+			if (subagents.size || queuedSubagents.size || activeWorkflows.size) return "subagents";
+			const pendingMessages = ctx.hasPendingMessages();
+			if (pendingMessages === true) return "queued-messages";
+			if (pendingMessages !== false || ctx.isIdle() !== true) return "idle-check";
+			// A TUI draft is not event-driven. Check at offer and execution, not in the hub’s cached readiness.
+			if (checkLocal && ctx.mode === "tui" && ctx.ui.getEditorText() !== "") return "draft";
+			return null;
+		} catch { return "idle-check"; }
 	}
 
-	function sendReloadResult(requestId: string, status: ReloadAgentReply["status"]): void {
-		client?.send({ type: "reloadAgentResult", requestId, status });
+	function sendReloadResult(requestId: string, status: ReloadAgentReply["status"], blocker?: ReloadBlocker): void {
+		client?.send({ type: "reloadAgentResult", requestId, status, ...(blocker ? { blocker } : {}) });
 	}
 
 	function handleMaintenanceReload(request: ReloadAgent, current: () => boolean): void {
@@ -575,7 +587,8 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		}
 		if (maintenance && maintenance.request.expiresAt <= now) maintenance = undefined;
 		if (maintenance?.request.requestId === request.requestId) return; // Never launch the same offer twice.
-		if (maintenance || sessionTransitionInProgress(sessionId) || !idleForMaintenance(ctxRef)) return sendReloadResult(request.requestId, "busy");
+		const blocker = maintenance ? "another-reload" : maintenanceBlocker(ctxRef, true);
+		if (blocker) return sendReloadResult(request.requestId, "busy", blocker);
 		maintenance = { request, current };
 		try { dispatchReload(request.requestId); }
 		catch {
@@ -594,9 +607,10 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 			return sendReloadResult(requestId, "unavailable");
 		}
 		// Recheck at command execution: a terminal draft or a new turn may have arrived after the offer.
-		if (sessionTransitionInProgress(id) || !idleForMaintenance(ctx, true)) {
+		const blocker = maintenanceBlocker(ctx, true);
+		if (blocker) {
 			maintenance = undefined;
-			return sendReloadResult(requestId, "busy");
+			return sendReloadResult(requestId, "busy", blocker);
 		}
 		const ack: MaintenanceAck = { sessionId: id, requestId, expiresAt: Date.now() + 30_000, previousRuntime: self };
 		Reflect.set(globalThis, MAINTENANCE_ACK_KEY, ack);

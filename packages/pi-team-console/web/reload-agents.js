@@ -1,6 +1,19 @@
 // Previews belong to this tab and socket; only hub snapshots describe batch progress.
 const $ = (id) => document.getElementById(id);
 const text = (el, value) => { if (el.textContent !== value) el.textContent = value; };
+const waitReasons = {
+	turn: "Pi is running a turn",
+	prompt: "Pi is waiting for input",
+	compaction: "Pi is compacting context",
+	subagents: "Subagent or workflow work is active or queued",
+	"queued-messages": "Pi has pending messages",
+	draft: "There is unsent text in Pi’s editor",
+	"session-change": "A session change is in progress",
+	"model-change": "A model change is in progress",
+	"another-reload": "Another reload is in progress",
+	"idle-check": "Pi has not reported that it is safe to reload",
+	"batch-order": "Queued behind another agent",
+};
 
 export function createReloadAgents(send, toast) {
 	const actions = $("reload-actions");
@@ -10,6 +23,9 @@ export function createReloadAgents(send, toast) {
 	const dialog = $("reload-dialog");
 	const counts = $("reload-preview");
 	const progress = $("reload-progress");
+	const waitingList = $("reload-waiting");
+	let waitingAgents = [];
+	let renderedWaiting = "[]";
 	const status = $("reload-feedback");
 	const dismiss = $("reload-dismiss");
 	const refresh = $("reload-preview-again");
@@ -52,6 +68,17 @@ export function createReloadAgents(send, toast) {
 		text(counts, preview ? `${preview.total} target${preview.total === 1 ? "" : "s"} · ${preview.busy} busy${preview.total ? "" : " · No agents to reload"}` : "");
 		progress.hidden = !batch;
 		text(progress, batch ? `${batch.finished ? "Reload finished" : "Reload progress"}: ${batch.waiting} waiting, ${batch.reloading} reloading, ${batch.reloaded} reloaded, ${batch.skipped} skipped, ${batch.unconfirmed} unconfirmed.` : "");
+		waitingList.hidden = waitingAgents.length === 0;
+		const signature = JSON.stringify(waitingAgents);
+		if (signature !== renderedWaiting) {
+			renderedWaiting = signature;
+			waitingList.replaceChildren(...waitingAgents.map(({ label, reason }) => {
+				const li = document.createElement("li");
+				const message = Object.hasOwn(waitReasons, reason) ? waitReasons[reason] : waitReasons["idle-check"];
+				li.textContent = `${label} — ${message}`;
+				return li;
+			}));
+		}
 		const working = pending?.action === "preview" ? "Getting preview…" : pending?.action === "confirm" ? "Queueing reloads…" : pending?.action === "cancel" ? "Cancelling waiting reloads…" : "";
 		text(status, enabled === false ? "Reload permission is not enabled for this account." : feedback || working || (enabled === null ? "Reload controls are unavailable until the hub sends an update." : ""));
 		refresh.hidden = enabled !== true || !!preview || !!activeBatch() || !!pending;
@@ -126,6 +153,7 @@ export function createReloadAgents(send, toast) {
 
 	function clearSocket() {
 		enabled = batch = pending = null;
+		waitingAgents = [];
 		clearPreview();
 	}
 
@@ -136,6 +164,7 @@ export function createReloadAgents(send, toast) {
 			const lostPermission = !snapshot.enabled && !!pending;
 			enabled = snapshot.enabled;
 			batch = enabled ? snapshot.batch ?? null : null;
+			waitingAgents = batch?.waiting && Array.isArray(snapshot.waitingAgents) ? snapshot.waitingAgents : [];
 			if (!enabled) {
 				pending = null;
 				clearPreview();

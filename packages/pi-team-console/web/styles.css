@@ -89,6 +89,8 @@ aside { grid-column:1; grid-row:2 / -1; background:var(--panel); border-right:1p
 .reload-dialog p { margin:8px 0; }
 #reload-help, #reload-feedback { color:var(--muted); }
 #reload-feedback:empty { margin:0; }
+#reload-waiting { margin:8px 0; padding-inline-start:20px; max-height:min(240px, 30dvh); overflow:auto; }
+#reload-waiting li + li { margin-top:4px; }
 .reload-buttons { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .reload-buttons button { min-height:44px; }
 .reload-buttons button:disabled { opacity:.55; cursor:default; }

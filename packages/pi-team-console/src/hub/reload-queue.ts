@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { ReloadAgent, ReloadAgentReply, ReloadBatchStatus } from "../protocol.ts";
+import { isReloadBlocker, type ReloadAgent, type ReloadAgentReply, type ReloadBatchStatus, type ReloadWaitReason } from "../protocol.ts";
 
 export const RELOAD_PREVIEW_MS = 60_000;
 export const RELOAD_MAX_AGENTS = 128;
@@ -16,12 +16,12 @@ export interface ReloadTarget {
 }
 
 type State = "waiting" | "reloading" | "reloaded" | "skipped" | "unconfirmed";
-type Entry = ReloadTarget & { state: State; retryAt: number };
+type Entry = ReloadTarget & { state: State; retryAt: number; reason: ReloadWaitReason };
 type Batch = { id: string; owner: string; entries: Entry[]; expiresAt: number; cancelled: boolean };
 type Attempt = { entry: Entry; bridge: object; id: string; deadline: number; offeredUntil: number };
 
 interface Options {
-	inspect: (owner: string, target: ReloadTarget) => "wait" | "skip" | { bridge: object; dispatch: (message: ReloadAgent) => void };
+	inspect: (owner: string, target: ReloadTarget) => "skip" | { wait: ReloadWaitReason } | { bridge: object; dispatch: (message: ReloadAgent) => void };
 	onChange: (owner: string) => void;
 	now?: () => number;
 }
@@ -48,6 +48,10 @@ export class ReloadQueue {
 		return { id: batch.id, expiresAt: batch.expiresAt, ...counts, finished: !counts.waiting && !counts.reloading };
 	}
 
+	waiting(owner: string): readonly (ReloadTarget & { reason: ReloadWaitReason })[] {
+		return this.batch?.owner === owner ? this.batch.entries.filter((entry) => entry.state === "waiting") : [];
+	}
+
 	get active(): boolean {
 		return !!this.batch && this.status(this.batch.owner)?.finished === false;
 	}
@@ -60,7 +64,7 @@ export class ReloadQueue {
 		if (this.active || !targets.length || targets.length > RELOAD_MAX_AGENTS) return false;
 		this.batch = {
 			id, owner, expiresAt: this.now() + BATCH_MS, cancelled: false,
-			entries: targets.map((target) => ({ ...target, state: "waiting", retryAt: 0 })),
+			entries: targets.map((target) => ({ ...target, state: "waiting", retryAt: 0, reason: "batch-order" })),
 		};
 		this.step(true);
 		return true;
@@ -82,6 +86,7 @@ export class ReloadQueue {
 		else if (reply.status === "busy" && bridge === attempt.bridge && this.now() < attempt.offeredUntil) {
 			attempt.entry.state = this.batch?.cancelled ? "skipped" : "waiting";
 			attempt.entry.retryAt = this.now() + RETRY_MS;
+			attempt.entry.reason = isReloadBlocker(reply.blocker) ? reply.blocker : "idle-check";
 		} else if (reply.status === "unavailable" && bridge === attempt.bridge && this.now() < attempt.offeredUntil) attempt.entry.state = "skipped";
 		else return;
 		this.attempt = undefined;
@@ -109,7 +114,12 @@ export class ReloadQueue {
 				continue;
 			}
 			next = Math.min(next, batch.expiresAt);
-			if (target === "wait" || this.attempt) continue;
+			const reason = "wait" in target ? target.wait : entry.retryAt > now ? entry.reason : "batch-order";
+			if (reason !== entry.reason) {
+				entry.reason = reason;
+				changed = true;
+			}
+			if ("wait" in target || this.attempt) continue;
 			if (entry.retryAt > now) {
 				next = Math.min(next, entry.retryAt);
 				continue;

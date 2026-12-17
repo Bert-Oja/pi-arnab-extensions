@@ -19,10 +19,12 @@ function setup(t: TestContext) {
 		open = false;
 		disabled = false;
 		textContent = "";
+		children: Element[] = [];
 		id: string;
 		hidden: boolean;
 		constructor(id: string, hidden = false) { super(); this.id = id; this.hidden = hidden; }
 		setAttribute(name: string, value: string) { this.attributes.set(name, value); }
+		replaceChildren(...children: Element[]) { this.children = children; }
 		focus() { activeElement = this; }
 		getClientRects() { return this.hidden ? [] : [{}]; }
 		showModal() { this.open = true; }
@@ -37,7 +39,7 @@ function setup(t: TestContext) {
 		assert.ok(node, `page lacks #${id}`);
 		return node;
 	};
-	const doc = Object.assign(new EventTarget(), { getElementById: el });
+	const doc = Object.assign(new EventTarget(), { getElementById: el, createElement: (tag: string) => new Element(tag) });
 	Object.defineProperty(doc, "activeElement", { get: () => activeElement });
 	Object.defineProperty(globalThis, "document", { configurable: true, value: doc });
 	Object.defineProperty(globalThis, "getComputedStyle", { configurable: true, value: () => ({ visibility: "visible" }) });
@@ -115,6 +117,17 @@ test("server progress remains accessible while closed, and cancellation targets 
 	assert.equal(ui.sent.length, 1);
 	ui.click("reload-preview-again");
 	assert.deepEqual(ui.sent.at(-1), packet("preview"));
+});
+
+test("waiting details show names and reasons as text and clear on permission loss", (t) => {
+	const ui = setup(t);
+	ui.receive({ enabled: true, batch: makeBatch(), waitingAgents: [{ label: "Fixture <b>name</b>", reason: "draft" }, { label: "Second", reason: "batch-order" }] });
+	const list = ui.el("reload-waiting");
+	assert.equal(list.hidden, false);
+	assert.deepEqual(list.children.map((el: { textContent: string }) => el.textContent), ["Fixture <b>name</b> — There is unsent text in Pi’s editor", "Second — Queued behind another agent"]);
+	ui.receive({ enabled: false });
+	assert.equal(list.hidden, true);
+	assert.deepEqual(list.children, []);
 });
 
 test("permission loss and late or expired previews never leave a confirmable token", (t) => {

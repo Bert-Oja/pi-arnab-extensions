@@ -63,6 +63,9 @@ test("reload preview is operator-only, connection-bound, and excludes view-only,
 	first.send({ type: "reloadAgentResult", requestId: request.requestId, status: "reloaded" }); // Cannot ack without runtime reconnect.
 	const snapshot = await browser.waitFor((m): m is Extract<HubToBrowser, { type: "reloadAgents" }> => update(m) && m.batch?.reloading === 1);
 	assert.equal(snapshot.batch?.waiting, 1);
+	assert.deepEqual(snapshot.waitingAgents, [{ label: "Fixture", reason: "idle-check" }]); // An older bridge has no specific blocker.
+	second.send({ type: "status", status: { reloadReady: false, busy: true, reloadBlocker: "compaction" } });
+	await browser.waitFor((m) => update(m) && m.waitingAgents?.[0]?.reason === "compaction" && m.batch?.waiting === 1);
 	const after = await openBridge(fx, ready, { reloadReady: true });
 	after.send({ type: "reloadAgentResult", requestId: request.requestId, status: "reloaded" });
 	await browser.waitFor((m) => update(m) && m.batch?.reloaded === 1);
@@ -89,7 +92,7 @@ test("removing an operator grant skips their waiting work instead of releasing i
 	browser.send({ type: "reloadAgents", action: "preview" });
 	const preview = (await browser.waitFor((m): m is Extract<HubToBrowser, { type: "reloadAgents" }> => update(m) && !!m.preview)).preview!;
 	browser.send({ type: "reloadAgents", action: "confirm", id: preview.id });
-	await browser.waitFor((m) => update(m) && m.batch?.waiting === 1);
+	await browser.waitFor((m) => update(m) && m.batch?.waiting === 1 && m.waitingAgents?.length === 1);
 	await fx.hub.reloadConfig({ ...config, reloadOperators: [] });
 	await browser.waitFor((m) => update(m) && !m.enabled);
 	bridge.send({ type: "status", status: { reloadReady: true, busy: false } });
@@ -97,4 +100,23 @@ test("removing an operator grant skips their waiting work instead of releasing i
 	await browser.waitFor((m) => update(m) && m.batch?.skipped === 1);
 	await delay(150);
 	assert.equal(bridge.messages.some(offer), false);
+});
+
+test("a newly hidden agent is dropped from waiting details even while the operator grant remains", async (t) => {
+	const config = {
+		...DEFAULT_CONFIG, server: { ...DEFAULT_CONFIG.server, port: 0 },
+		users: { arnab: { displayName: "Operator", passwordHash: await hashPassword("arnab-password") } },
+		reloadOperators: ["arnab"],
+	};
+	const fx = await fixture(undefined, { agents: [entry(KEY)] }, { config });
+	t.after(fx.cleanup);
+	await openBridge(fx, KEY, { reloadReady: false, waitingForInput: true });
+	const browser = await openBrowser(fx, (await login(fx)).cookie!);
+	browser.send({ type: "reloadAgents", action: "preview" });
+	const preview = (await browser.waitFor((m): m is Extract<HubToBrowser, { type: "reloadAgents" }> => update(m) && !!m.preview)).preview!;
+	browser.send({ type: "reloadAgents", action: "confirm", id: preview.id });
+	await browser.waitFor((m) => update(m) && m.waitingAgents?.[0]?.reason === "prompt");
+	await fx.hub.reloadConfig({ ...config, access: parseAccess({ users: { arnab: { agents: "none" } } }, ["arnab"]) });
+	const state = await browser.waitFor((m): m is Extract<HubToBrowser, { type: "reloadAgents" }> => update(m) && m.enabled && m.batch?.skipped === 1);
+	assert.equal(state.waitingAgents, undefined);
 });

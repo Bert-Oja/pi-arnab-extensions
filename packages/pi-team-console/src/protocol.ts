@@ -234,6 +234,8 @@ export interface AgentStatus {
 	sessionClose?: boolean;
 	/** Present on bridges that can safely handle a structured maintenance reload. */
 	reloadReady?: boolean;
+	/** Null clears the reason when the bridge next reports ready. */
+	reloadBlocker?: ReloadBlocker | null;
 	busy?: boolean;
 	/** Pi is blocked on an extension UI prompt. Sent as false to clear merged status. */
 	waitingForInput?: boolean;
@@ -339,8 +341,16 @@ export type SessionCloseReply = {
 	requestId: string;
 } & ({ ok: true } | { ok: false; reason: "busy" | "registered" | "unavailable" });
 
+const reloadBlockers = ["turn", "prompt", "compaction", "subagents", "queued-messages", "draft", "session-change", "model-change", "another-reload", "idle-check"] as const;
+export type ReloadBlocker = typeof reloadBlockers[number];
+const reloadBlockerSet: ReadonlySet<unknown> = new Set(reloadBlockers);
+export function isReloadBlocker(value: unknown): value is ReloadBlocker {
+	return reloadBlockerSet.has(value);
+}
+
+export type ReloadWaitReason = ReloadBlocker | "batch-order";
 export type ReloadAgent = { type: "reloadAgent"; requestId: string; expiresAt: number };
-export type ReloadAgentReply = { type: "reloadAgentResult"; requestId: string; status: "busy" | "unavailable" | "reloaded" };
+export type ReloadAgentReply = { type: "reloadAgentResult"; requestId: string; status: "busy" | "unavailable" | "reloaded"; blocker?: ReloadBlocker };
 
 export type BridgeToHub =
 	| ModelReply
@@ -457,6 +467,7 @@ export type ReloadAgentsUpdate = {
 	enabled: boolean;
 	preview?: { id: string; total: number; busy: number; expiresAt: number };
 	batch?: ReloadBatchStatus;
+	waitingAgents?: { label: string; reason: ReloadWaitReason }[];
 	error?: string;
 };
 
