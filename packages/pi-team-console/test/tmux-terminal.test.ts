@@ -49,7 +49,7 @@ test("registered and ephemeral tmux terminals bind to foreground processes in th
 	const access = parseAccess({ users: { arnab: { ephemeral: "chat" }, johnny: { agents: "view", ephemeral: "view" } } }, ["arnab", "johnny"]);
 	const fx = await fixture(undefined, { agents: [{ sessionId: KEY, registryId: "fixture", name: "Fixture", cwd: "/fixture", teams: [], status: "active" }] }, { access });
 	try {
-		await writeFile(program, `import {writeFileSync} from 'node:fs';\nimport {spawn} from 'node:child_process';\nprocess.stdin.setRawMode(true);\nconst child=spawn(process.execPath,['-e','setTimeout(()=>{},15000)'],{stdio:'inherit'});\nwriteFileSync(process.argv[2], JSON.stringify([process.pid,child.pid]));\nprocess.stdout.write('Fixture ready '+process.argv[3]+'\\n');\nprocess.stdin.on('data', data=>{if(data.toString()==='q'){child.kill();process.exit(0)}process.stdout.write('Input '+process.argv[3]+' '+(data.length===1 && data[0]===0x7f ? '<DEL>' : data)+'\\n');});\n`);
+		await writeFile(program, `import {writeFileSync} from 'node:fs';\nimport {spawn} from 'node:child_process';\nprocess.stdin.setRawMode(true);\nconst child=spawn(process.execPath,['-e','setTimeout(()=>{},15000)'],{stdio:'inherit'});\nwriteFileSync(process.argv[2], JSON.stringify([process.pid,child.pid]));\nprocess.stdout.write('Fixture ready '+process.argv[3]+'\\n');\nprocess.stdin.on('data', data=>{if(data.toString()==='q'){child.kill();process.exit(0)}process.stdout.write('Input '+process.argv[3]+' '+(data.length===1 && data[0]===0x7f ? '<DEL>' : data.length===1 && data[0]===0x03 ? '<ETX>' : data)+'\\n');});\n`);
 		await cmd(["new-session", "-d", "-s", "fixture", "-x", "100", "-y", "40", "/bin/bash", "--noprofile", "--norc", "-i"]);
 		await cmd(["split-window", "-d", "-t", "=fixture:", "/bin/bash", "--noprofile", "--norc", "-i"]);
 		await chmod(socket, 0o660); // standard tmux mode, safe inside this private directory
@@ -98,6 +98,10 @@ test("registered and ephemeral tmux terminals bind to foreground processes in th
 		assert.ok(!(await cmd(["capture-pane", "-p", "-t", hint2.paneId])).stdout.includes("target-only"));
 		browser.send({ type: "terminalKey", ...channel, key: "Backspace" });
 		await browser.waitFor((m) => m.type === "terminalScreen" && m.text.includes("Input marker-0 <DEL>"), "one Backspace byte, not the literal key name");
+		viewer.send({ type: "terminalKey", ...channel, key: "Ctrl+C" });
+		browser.send({ type: "terminalKey", ...channel, key: "Ctrl+C" });
+		const interrupted = await browser.waitFor((m): m is Extract<HubToBrowser, { type: "terminalScreen" }> => m.type === "terminalScreen" && m.text.includes("Input marker-0 <ETX>"));
+		assert.equal(interrupted.text.match(/Input marker-0 <ETX>/g)?.length, 1, "only the controller sent Ctrl+C");
 
 		const target = { agentKey: KEY, pid, socket, tmuxPath: tmux, verified };
 		await cmd(["set-option", "-w", "-t", hint.paneId, "synchronize-panes", "on"]);

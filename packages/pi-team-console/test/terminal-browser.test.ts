@@ -149,7 +149,7 @@ test("focused keyboard normalizes supported keys, leaves Tab navigation native, 
 		assert.deepEqual(terminalKeyboardInput({ key: browser }), { key });
 	}
 	for (const event of [{ key: "Tab" }, { key: "Tab", shiftKey: true }, { key: "ArrowUp", shiftKey: true }, { key: "a", ctrlKey: true },
-		{ key: "a", altKey: true }, { key: "a", metaKey: true }, { key: "あ", isComposing: true }, { key: "a", keyCode: 229 },
+		{ key: "c", ctrlKey: true }, { key: "a", altKey: true }, { key: "a", metaKey: true }, { key: "あ", isComposing: true }, { key: "a", keyCode: 229 },
 		{ key: "a", defaultPrevented: true }, { key: "F1" }, { key: "Delete" }, { key: "Dead" }, { key: "Unidentified" }]) {
 		assert.equal(terminalKeyboardInput(event), null);
 	}

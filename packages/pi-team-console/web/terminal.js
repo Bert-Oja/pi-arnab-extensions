@@ -1,5 +1,5 @@
 // The browser terminal shows plain-text Pi screen snapshots, not a shell or terminal emulator.
-const KEYS = new Set(["Up", "Down", "Left", "Right", "Enter", "Escape", "Tab", "Backspace"]);
+const KEYS = new Set(["Up", "Down", "Left", "Right", "Enter", "Escape", "Tab", "Backspace", "Ctrl+C"]);
 const ARROWS = new Map([["ArrowUp", "Up"], ["ArrowDown", "Down"], ["ArrowLeft", "Left"], ["ArrowRight", "Right"]]);
 const encoder = new TextEncoder();
 
@@ -204,6 +204,8 @@ export function createTerminal(send) {
 	});
 	keys.addEventListener("click", (event) => {
 		const key = event.target.closest("[data-terminal-key]")?.dataset.terminalKey;
+		// Don't turn an accidental pointer double-click into Pi's clear-and-exit shortcut.
+		if (key === "Ctrl+C" && event.detail > 1) return;
 		state.key(key);
 	});
 	screen.addEventListener("keydown", (event) => {

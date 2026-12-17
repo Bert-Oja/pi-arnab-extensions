@@ -292,6 +292,8 @@ Select **Take keyboard** to send input; only one browser tab controls the pane a
 a time. On desktop, focus the screen before typing. Tab moves browser focus; use
 the keypad's Tab button to send Tab to Pi. On a phone, use the arrow, Enter, Esc,
 Tab, and Backspace buttons. Use the text field for longer input or a phone keyboard.
+The **Ctrl+C** button sends Ctrl+C to Pi: it can clear the editor, and a second
+press can exit Pi. Your browser’s physical Ctrl+C shortcut is not forwarded.
 Release control when done; it also expires after 90 seconds without input.
 
 The mirror shows whatever is visible in the pane, including any previous shell

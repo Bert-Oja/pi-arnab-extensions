@@ -11,6 +11,7 @@ import { checkTmuxPane, tmuxPaneChecks, type VerifiedTmuxPane } from "./tmux-pan
 
 const run = promisify(execFile);
 const KEYS = new Set<string>(TERMINAL_KEYS);
+const TMUX_KEY_NAMES = new Map<TerminalKey, string>([["Backspace", "BSpace"], ["Ctrl+C", "C-c"]]);
 const SCREEN_LIMIT = 64 * 1024;
 const NO_PANE = "__pi_team_console_pane_unavailable__";
 const TMUX_OPTIONS = { timeout: 1500, maxBuffer: SCREEN_LIMIT };
@@ -93,8 +94,8 @@ export const tmuxTerminal: TerminalTransport = {
 	input: async (pane, input, allowed, signal) => {
 		// Only fixed names or hexadecimal bytes enter the tmux command parser.
 		// No shell, browser-supplied flags, or control/escape bytes from text.
-		// tmux calls Backspace BSpace; an unrecognized name is sent as literal text.
-		const args = "key" in input && KEYS.has(input.key) ? (input.key === "Backspace" ? "BSpace" : input.key) : "text" in input && validText(input.text)
+		// Translate the two named keys tmux would otherwise type as literal text.
+		const args = "key" in input && KEYS.has(input.key) ? (TMUX_KEY_NAMES.get(input.key) ?? input.key) : "text" in input && validText(input.text)
 			? `-H ${Array.from(Buffer.from(input.text), (byte) => byte.toString(16).padStart(2, "0")).join(" ")}` : undefined;
 		if (!args) throw new Error();
 		await paneCommand(pane, (target) => `send-keys -t ${target} ${args}`, allowed, signal);

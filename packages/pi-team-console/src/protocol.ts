@@ -420,7 +420,7 @@ export interface UserInfo {
 	displayName: string;
 }
 
-export const TERMINAL_KEYS = ["Up", "Down", "Left", "Right", "Enter", "Escape", "Tab", "Backspace"] as const;
+export const TERMINAL_KEYS = ["Up", "Down", "Left", "Right", "Enter", "Escape", "Tab", "Backspace", "Ctrl+C"] as const;
 export type TerminalKey = typeof TERMINAL_KEYS[number];
 export const TERMINAL_TEXT_MAX_BYTES = 256;
 
