@@ -60,6 +60,12 @@
           <button class="session-action" id="session-submit" type="submit">Start</button>
         </form>
       </div>
+      <div class="reload-actions" id="reload-actions" hidden>
+        <button class="session-action reload-toggle" id="reload-toggle" type="button" aria-label="Agent actions" title="Agent actions" aria-haspopup="menu" aria-expanded="false" aria-controls="reload-menu"><span aria-hidden="true">⋯</span></button>
+        <div class="reload-menu" id="reload-menu" role="menu" aria-label="Agent actions" hidden>
+          <button id="reload-open" type="button" role="menuitem" tabindex="-1" aria-haspopup="dialog" aria-controls="reload-dialog">Reload agents when idle…</button>
+        </div>
+      </div>
     </div>
     <div class="filters" id="teamchips"></div>
     <div class="filters" id="statuschips"></div>
@@ -164,6 +170,20 @@
   </section>
 
   <section class="board" id="board"></section>
+
+  <dialog class="reload-dialog" id="reload-dialog" aria-labelledby="reload-title" aria-describedby="reload-help">
+    <h2 id="reload-title">Reload agents when idle</h2>
+    <p id="reload-help">The server reloads only the agents in the preview, once they are idle. Cancelling does not stop a reload already in progress.</p>
+    <p id="reload-preview" role="status" hidden></p>
+    <div id="reload-progress" role="status" hidden></div>
+    <p id="reload-feedback" role="status"></p>
+    <div class="reload-buttons">
+      <button class="session-action" id="reload-dismiss" type="button" autofocus>Close</button>
+      <button class="session-action" id="reload-preview-again" type="button" hidden>Get preview</button>
+      <button class="session-action" id="reload-confirm" type="button" hidden>Queue reloads</button>
+      <button class="session-action" id="reload-cancel" type="button" hidden>Cancel waiting reloads</button>
+    </div>
+  </dialog>
 </div>
 
 <div class="banner" id="banner" hidden>Reconnecting…</div>

@@ -9,7 +9,7 @@ import { Type } from "typebox";
 
 import { createControlCommands, isControlMessage, runControlMessage } from "pi-discord-remote/extensions/control-commands.ts";
 import type { ControlCommand, ControlEnv } from "pi-discord-remote/extensions/control-commands.ts";
-import { beginSessionTransition } from "pi-agentic-team/src/session-transition.ts";
+import { beginSessionTransition, sessionTransitionInProgress } from "pi-agentic-team/src/session-transition.ts";
 
 import { consoleDir, consolePaths } from "../config.ts";
 import { teamRegistrySource } from "../hub/registry.ts";
@@ -18,7 +18,7 @@ import { STATUS_ITEMS_MAX } from "../protocol.ts";
 import { MAX_MODEL_OPTIONS, parseModelPreset } from "../model-picker.ts";
 import { allowsModelSwitch, isModelSwitchList, webModelArgs } from "../model-switch.ts";
 import { TaskReader, taskFileCandidates } from "./tasks.ts";
-import type { AgentStatus, ModelReply, ModelRequest, PromptFromWeb, SessionCloseReply, StatusItem, TaskItem } from "../protocol.ts";
+import type { AgentStatus, ModelReply, ModelRequest, PromptFromWeb, ReloadAgent, ReloadAgentReply, SessionCloseReply, StatusItem, TaskItem } from "../protocol.ts";
 import { tmuxHint } from "../tmux.ts";
 import { BridgeClient } from "./client.ts";
 import { createModelCatalogRefresher } from "./model-catalog.ts";
@@ -55,6 +55,9 @@ export const STARTUP_COUNT_RETRY_MS: number[] = [500, 1500, 4000, 10_000, 20_000
 const TOKEN_PUSH_MS = 2000;
 const TASK_REREAD_MS = 1000;
 const RELOAD_ACK_KEY = Symbol.for("pi-team-console.reload-ack");
+const MAINTENANCE_ACK_KEY = Symbol.for("pi-team-console.maintenance-reload-ack");
+const RELOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+type MaintenanceAck = { sessionId: string; requestId: string; expiresAt: number; previousRuntime: object };
 /**
  * One bridge per process. Pi subagents run as child sessions in the same process
  * and load every extension, so without this each subagent would connect as a
@@ -110,6 +113,8 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 	let watchItems: StatusItem[] = [];
 	/** Running subagents by id, with what the status lists show. */
 	const subagents = new Map<string, { name: string; type: string; startedAt: number; depth: number; tokens: number; model?: string }>();
+	const queuedSubagents = new Set<string>();
+	const activeWorkflows = new Set<string>();
 	const subagentToolModels = new SubagentToolModels((toolCallId, models) => client?.send({ type: "toolModels", toolCallId, models }));
 	let tokenPushTimer: NodeJS.Timeout | undefined;
 	/** Re-read the task file shortly after a subagent ends: the task plugin updates it on the same event. */
@@ -123,6 +128,8 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 	const refreshModelCatalog = createModelCatalogRefresher();
 	let applyingModel = false;
 	let reloadPending = false;
+	let reloadStart = false;
+	let maintenance: { request: ReloadAgent; current: () => boolean } | undefined;
 	let closingSession = false;
 	let releaseShutdown: (() => void) | undefined;
 	let epoch = 0;
@@ -167,6 +174,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 			modelPicker: true,
 			modelSwitchPolicy: true,
 			sessionClose: !!ctx && canRequestShutdown(ctx),
+			...(canMaintenanceReload(ctx) ? { reloadReady: idleForMaintenance(ctx) } : {}),
 			busy: working(),
 			waitingForInput,
 			activity: compacting ? "compacting context…" : activity,
@@ -372,6 +380,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		responseUnsubscribers.push(
 			pi.events.on("subagents:started", (event: AnyCtx) => {
 				if (event?.id) {
+					queuedSubagents.delete(String(event.id));
 					subagentToolModels.startAgent(event.id);
 					subagents.set(String(event.id), {
 						name: clip(event.description) || clip(event.type) || "subagent",
@@ -386,10 +395,23 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		);
 		responseUnsubscribers.push(
 			pi.events.on("subagents:created", (event: AnyCtx) => {
-				if (event?.status === "queued") subagentToolModels.startAgent(event.id);
+				if (event?.id && event.status === "queued") {
+					queuedSubagents.add(String(event.id));
+					subagentToolModels.startAgent(event.id);
+					pushStatus();
+				}
 			}),
-			pi.events.on("subagents:workflow_started", (event: AnyCtx) => subagentToolModels.startWorkflow(event?.id, event?.toolCallId)),
-			pi.events.on("subagents:workflow_settled", (event: AnyCtx) => subagentToolModels.endWorkflow(event?.id)),
+			pi.events.on("subagents:workflow_started", (event: AnyCtx) => {
+				if (event?.id) {
+					activeWorkflows.add(String(event.id));
+					pushStatus();
+				}
+				subagentToolModels.startWorkflow(event?.id, event?.toolCallId);
+			}),
+			pi.events.on("subagents:workflow_settled", (event: AnyCtx) => {
+				if (event?.id && activeWorkflows.delete(String(event.id))) pushStatus();
+				subagentToolModels.endWorkflow(event?.id);
+			}),
 		);
 		// Show model changes immediately; only token-only status changes need throttling.
 		responseUnsubscribers.push(
@@ -415,7 +437,10 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 			responseUnsubscribers.push(
 				pi.events.on(channel, (event: AnyCtx) => {
 					subagentToolModels.endAgent(event?.id);
-					if (event?.id && subagents.delete(String(event.id))) pushStatus();
+					if (event?.id) {
+						const queued = queuedSubagents.delete(String(event.id));
+						if (subagents.delete(String(event.id)) || queued) pushStatus();
+					}
 					void refreshCounts();
 					if (taskRefreshTimer) clearTimeout(taskRefreshTimer);
 					taskRefreshTimer = setTimeout(() => {
@@ -429,8 +454,10 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		responseUnsubscribers.push(
 			pi.events.on("subagents:disposed", () => {
 				subagentToolModels.clear();
-				if (subagents.size > 0) {
+				if (subagents.size || queuedSubagents.size || activeWorkflows.size) {
 					subagents.clear();
+					queuedSubagents.clear();
+					activeWorkflows.clear();
 					pushStatus();
 				}
 			}),
@@ -522,6 +549,66 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		}
 	}
 
+	function canMaintenanceReload(ctx: AnyCtx): boolean {
+		return isRoot && (ctx?.mode === "rpc" || (ctx?.mode === "tui" && typeof ctx.ui?.getEditorText === "function")) &&
+			bridgeAllowed(ctx) && typeof ctx.isIdle === "function" && typeof ctx.hasPendingMessages === "function";
+	}
+
+	function idleForMaintenance(ctx: AnyCtx, checkDraft = false): boolean {
+		try {
+			return canMaintenanceReload(ctx) && !!sessionId &&
+				!working() && !waitingForInput && !applyingModel && !closingSession && !reloadPending &&
+				subagents.size === 0 && queuedSubagents.size === 0 && activeWorkflows.size === 0 &&
+				ctx.isIdle() === true && ctx.hasPendingMessages() === false && (!checkDraft || ctx.mode !== "tui" || ctx.ui.getEditorText() === "");
+		} catch { return false; }
+	}
+
+	function sendReloadResult(requestId: string, status: ReloadAgentReply["status"]): void {
+		client?.send({ type: "reloadAgentResult", requestId, status });
+	}
+
+	function handleMaintenanceReload(request: ReloadAgent, current: () => boolean): void {
+		if (typeof request.requestId !== "string" || !RELOAD_ID.test(request.requestId) || !current()) return;
+		const now = Date.now();
+		if (!sessionId || !Number.isSafeInteger(request.expiresAt) || request.expiresAt <= now || request.expiresAt > now + 5000) {
+			return sendReloadResult(request.requestId, "unavailable");
+		}
+		if (maintenance && maintenance.request.expiresAt <= now) maintenance = undefined;
+		if (maintenance?.request.requestId === request.requestId) return; // Never launch the same offer twice.
+		if (maintenance || sessionTransitionInProgress(sessionId) || !idleForMaintenance(ctxRef)) return sendReloadResult(request.requestId, "busy");
+		maintenance = { request, current };
+		try { dispatchReload(request.requestId); }
+		catch {
+			maintenance = undefined;
+			sendReloadResult(request.requestId, "unavailable");
+		}
+	}
+
+	async function runMaintenanceReload(requestId: string, ctx: AnyCtx): Promise<void> {
+		const offer = maintenance;
+		if (!offer || offer.request.requestId !== requestId || !offer.current()) return;
+		const expiresAt = offer.request.expiresAt;
+		const id = sessionId;
+		if (!id || Date.now() >= expiresAt || ctx.sessionManager?.getSessionId?.() !== id) {
+			maintenance = undefined;
+			return sendReloadResult(requestId, "unavailable");
+		}
+		// Recheck at command execution: a terminal draft or a new turn may have arrived after the offer.
+		if (sessionTransitionInProgress(id) || !idleForMaintenance(ctx, true)) {
+			maintenance = undefined;
+			return sendReloadResult(requestId, "busy");
+		}
+		const ack: MaintenanceAck = { sessionId: id, requestId, expiresAt: Date.now() + 30_000, previousRuntime: self };
+		Reflect.set(globalThis, MAINTENANCE_ACK_KEY, ack);
+		try { await ctx.reload(); }
+		catch {
+			if (Reflect.get(globalThis, MAINTENANCE_ACK_KEY) === ack) Reflect.deleteProperty(globalThis, MAINTENANCE_ACK_KEY);
+			if (offer.current()) sendReloadResult(requestId, "unavailable");
+		} finally {
+			if (maintenance === offer) maintenance = undefined;
+		}
+	}
+
 	function startBridge(ctx: AnyCtx): void {
 		if (!sessionId || client) return;
 		enabled = true;
@@ -542,6 +629,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 			onPrompt: (prompt) => handlePrompt(prompt),
 			onModelRequest: (request) => void handleModelRequest(request),
 			onSessionClose: (requestId, expiresAt, current) => void handleSessionClose(requestId, expiresAt, current),
+			onReloadAgent: handleMaintenanceReload,
 			onConnectionChange: (connected) => {
 				if (ctx.hasUI) ctx.ui.setStatus("pi-team-console", connected ? "🌐 web" : "🌐 web (waiting for hub)");
 				if (connected) onConnected();
@@ -557,6 +645,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 
 	function stopBridge(ctx?: AnyCtx): void {
 		enabled = false;
+		maintenance = undefined;
 		epoch++;
 		client?.stop();
 		client = null;
@@ -576,6 +665,12 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		if (ack && ack.sessionId === sessionId) {
 			Reflect.deleteProperty(globalThis, RELOAD_ACK_KEY);
 			client?.send({ type: "message", role: "note", text: "✅ Reloaded." });
+		}
+		const maintenanceAck = Reflect.get(globalThis, MAINTENANCE_ACK_KEY) as MaintenanceAck | undefined;
+		if (maintenanceAck && (maintenanceAck.expiresAt <= Date.now() ||
+			(reloadStart && maintenanceAck.sessionId === sessionId && maintenanceAck.previousRuntime !== self))) {
+			Reflect.deleteProperty(globalThis, MAINTENANCE_ACK_KEY);
+			if (maintenanceAck.expiresAt > Date.now()) sendReloadResult(maintenanceAck.requestId, "reloaded");
 		}
 		void refreshCounts();
 	}
@@ -750,14 +845,16 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 	}
 
 	/** Only command handlers may call ctx.reload(), so dispatch the internal command. */
-	function dispatchReload(): void {
-		if (sessionId) Reflect.set(globalThis, RELOAD_ACK_KEY, { sessionId });
-		pi.sendUserMessage("/web-reload", { expandPromptTemplates: true });
+	function dispatchReload(requestId?: string): void {
+		if (!requestId && sessionId) Reflect.set(globalThis, RELOAD_ACK_KEY, { sessionId });
+		pi.sendUserMessage(requestId ? `/web-reload ${requestId}` : "/web-reload", { expandPromptTemplates: true });
 	}
 
 	pi.registerCommand("web-reload", {
 		description: "Reload Pi (used by the web UI's /reload)",
-		handler: async (_args: string, ctx: AnyCtx) => {
+		handler: async (args: string, ctx: AnyCtx) => {
+			const requestId = args?.trim();
+			if (requestId) return runMaintenanceReload(requestId, ctx);
 			try {
 				await ctx.reload();
 			} catch (error) {
@@ -1094,6 +1191,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 
 	pi.on("session_start", async (event: AnyCtx, ctx: AnyCtx) => {
 		ctxRef = ctx;
+		reloadStart = event?.reason === "reload";
 		sessionId = ctx.sessionManager?.getSessionId?.() ?? null;
 		busy = false;
 		waitingForInput = false;
@@ -1109,7 +1207,6 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		// the next session start or reload.
 		isRoot = claimRoot();
 		if (isRoot && bridgeAllowed(ctx) && existsSync(consolePaths(consoleDir()).config)) startBridge(ctx);
-		void event;
 	});
 
 	pi.on("session_shutdown", async () => {

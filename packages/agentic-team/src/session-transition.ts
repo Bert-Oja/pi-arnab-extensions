@@ -1,5 +1,10 @@
 const KEY = Symbol.for("pi-agentic-team.session-transition");
 
+export function sessionTransitionInProgress(sessionId: string): boolean {
+	const held: unknown = Reflect.get(globalThis, KEY);
+	return held instanceof Map && held.has(sessionId);
+}
+
 /** Serialize registration and shutdown for one Pi session in this process.
  * Share the guard across extension loaders and reload generations. */
 export function beginSessionTransition(sessionId: string): (() => void) | undefined {

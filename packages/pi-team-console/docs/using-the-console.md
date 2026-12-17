@@ -12,6 +12,7 @@ running yet. What you can see or do depends on [your account’s access](configu
 - [Find agents and read their status](#what-you-see)
 - [Send a message](#sending-a-chat-message)
 - [Use slash commands](#slash-commands-in-the-web-chat)
+- [Reload agents when idle](#reload-agents-when-idle)
 - [Choose a model and thinking level](#choose-a-model-and-thinking-level)
 - [Start or close a session](#start-and-close-unregistered-sessions)
 - [Use the terminal](#use-the-pi-terminal)
@@ -190,6 +191,36 @@ commands.
 listing it. If the refresh fails or times out, the reply warns that the results
 may be cached. `/model <name>` retries a missing model once after refreshing;
 switching to a model already in the catalog does not refresh.
+
+## Reload agents when idle
+
+If your account has [team reload permission](configuration.md#team-reload-permission),
+open **⋯ (Agent actions)** beside **+** and Search in the Agents sidebar and
+choose **Reload agents when idle…**. On a phone, open the Agents drawer first.
+Review the number of eligible agents and how many are busy, then select
+**Queue reloads**. Opening the dialog does not start a reload.
+
+The preview includes connected, active team registrations you can chat with
+and whose bridges support the feature. It does not include unregistered
+sessions, offline agents, or older bridges. Sidebar search and filters do not
+change the scope. A batch can include up to 128 agents. The preview expires
+after a minute, and new arrivals are not added to a confirmed batch.
+
+The hub offers reloads one at a time. Each Pi bridge checks again at execution:
+it waits through turns, compaction, open prompts, queued messages, subagent or
+workflow work reported by supported integrations, and an unsent terminal draft.
+This uses the normal Pi reload without sending a model message. Existing
+background jobs and watches that support Pi reload can continue. The bridge
+cannot detect all local activity: wait for interactive `!` shell commands and
+untracked third-party extension work to finish before confirming.
+
+Open the same menu to see how many agents are waiting, reloading, reloaded,
+skipped, or unconfirmed. **Cancel waiting reloads** leaves any reload already
+offered alone. An agent that disconnects or loses eligibility while waiting is
+skipped. Waiting requests expire after 15 minutes and are not persisted through
+a hub restart. Closing the dialog or reconnecting the browser does not
+cancel them. An unconfirmed reload was not acknowledged by the new bridge; the
+hub does not retry it automatically. There is no force option.
 
 ## Choose a model and thinking level
 

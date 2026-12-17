@@ -7,6 +7,7 @@
 - [Access and retention](#access-who-may-see-and-talk-to-which-agent)
 - [Model allowlists](#limit-model-switches-per-user)
 - [Session launch settings](#session-launch-settings)
+- [Team reload permission](#team-reload-permission)
 - [Tool and notification detail](#tool-call-details)
 - [Server stats and quota meters](#server-stats-optional)
 - [Web Push settings](#web-push-settings-and-storage)
@@ -48,7 +49,7 @@ times the budget.
   to a non-loopback address with `secure: false`.
 - Reload without restarting: send the hub `SIGHUP` (`systemctl --user reload
   pi-team-console` if installed as a service). Changes to users, `access`,
-  `history`, `server.name`, `sessionControls`, `serverStats`, `push`,
+  `history`, `server.name`, `sessionControls`, `reloadOperators`, `serverStats`, `push`,
   `toolDetails` and `messageDetails` take effect. A removed user or one with a
   new password is signed out everywhere. Changes to `server.host`, `port`,
   `basePath` or `secure` need a restart and are reported. An invalid config is
@@ -276,6 +277,29 @@ Other optional `sessionControls` settings:
 - `piPath` sets an absolute executable path; otherwise the hub searches its
   absolute `PATH` entries and `~/.local/bin/pi`. `tmuxPath` defaults to
   `/usr/bin/tmux`, and `maxSessions` defaults to `4`.
+
+## Team reload permission
+
+To allow [Reload agents when idle](using-the-console.md#reload-agents-when-idle),
+add trusted, existing Console user IDs to `config.json` and reload the hub
+configuration:
+
+```json
+{
+  "reloadOperators": ["operator"]
+}
+```
+
+Omitting the setting or using `[]` disables the bulk action. The grant does not
+bypass agent access rules: an operator can batch reload only registered agents
+that they have `chat` access to. It does not grant terminal access, session
+launch, or shutdown. Revoking the grant or agent access skips affected waiting
+requests, without undoing a reload already started.
+
+Update the hub and refresh the Console, then reload each older Pi bridge once
+when idle to enable structured team reload for that agent. A Console hub config
+reload (`SIGHUP`) alone does not update code in running Pi sessions. The existing
+single-agent chat `/reload` command is unchanged.
 
 ## Tool call details
 

@@ -14,11 +14,13 @@ import { initStats, renderStatsBar } from "./stats.js";
 import { initRunning, renderRunlist, KINDS, countText, titleFor, waitingText, inputWaitText, itemsOf } from "./running.js";
 import { subagentCountText } from "./subagent-models.js";
 import { createSessionControls } from "./session-controls.js";
+import { createReloadAgents } from "./reload-agents.js";
 import { createTerminal } from "./terminal.js";
 import { appUrl, websocketUrl } from "./paths.js";
 
 const $ = (id) => document.getElementById(id);
 const sessionControls = createSessionControls((key) => requestAgent(key, "start"));
+const reloadAgents = createReloadAgents(send, toast);
 const terminal = createTerminal(send);
 let modelSocketReady = false;
 const modelPicker = createModelPicker(send, (key, current) => {
@@ -196,6 +198,9 @@ function handle(m) {
 		case "sessionControlResult":
 			sessionControls.receive(m);
 			break;
+		case "reloadAgents":
+			reloadAgents.receive(m);
+			break;
 		case "terminalState":
 		case "terminalScreen":
 			terminal.receive(m);
@@ -332,6 +337,7 @@ function connect() {
 		terminal.sync(null, null);
 		renderTabs();
 		resetSessionControls();
+		reloadAgents.disconnected();
 		renderStatus();
 		$("banner").hidden = false;
 		composerConnection(null);
@@ -421,6 +427,7 @@ function showLogin() {
 	setSocket(null);
 	modelSocketReady = false;
 	resetSessionControls();
+	reloadAgents.reset();
 	modelPicker.reset();
 	Object.assign(store, { agents: [], teams: [], teamLayout: undefined, messages: [], marks: [], loaded: false, openedKey: null });
 	setMarks([]);
@@ -461,6 +468,7 @@ async function logout() {
 	terminal.sync(null, null);
 	renderTabs();
 	resetSessionControls();
+	reloadAgents.reset();
 	renderStatus();
 	await pushOffForSignOut();
 	await fetch(appUrl("api/logout"), { method: "POST" }).catch(() => {});
