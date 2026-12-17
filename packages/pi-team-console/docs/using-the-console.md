@@ -221,8 +221,8 @@ The draft itself is never sent. Older bridges may only report that they're busy.
 **Cancel waiting reloads** leaves any reload already
 offered alone. An agent that disconnects or loses eligibility while waiting is
 skipped. Waiting requests expire after 15 minutes and are not persisted through
-a hub restart. Closing the dialog or reconnecting the browser does not
-cancel them. An unconfirmed reload was not acknowledged by the new bridge; the
+a hub restart. **Hide** keeps the batch running in the background, as does
+reconnecting the browser. An unconfirmed reload was not acknowledged by the new bridge; the
 hub does not retry it automatically. There is no force option.
 
 ## Choose a model and thinking level

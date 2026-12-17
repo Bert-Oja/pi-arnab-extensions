@@ -64,6 +64,7 @@ test("the capability gates a separate keyboard-accessible sidebar menu and openi
 	const toggle = ui.el("reload-toggle");
 	const dialog = ui.el("reload-dialog");
 	assert.ok(page.indexOf('id="session-new"') < page.indexOf('id="reload-toggle"'));
+	assert.match(page, /id="reload-dismiss"[^>]*>Hide<\/button>/);
 	assert.equal(ui.el("reload-actions").hidden, true, "an older hub leaves the menu hidden");
 	ui.receive({ enabled: true });
 	assert.equal(ui.el("reload-actions").hidden, false);
