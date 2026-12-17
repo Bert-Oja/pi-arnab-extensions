@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants, renameSync } from "node:fs";
+import { constants, fchmodSync, fchownSync, fstatSync, renameSync } from "node:fs";
 import { open, rm, type FileHandle } from "node:fs/promises";
 
 import type { LayoutEditGroup, TeamLayoutGroup } from "./protocol.ts";
@@ -67,7 +67,13 @@ export function parseTeamLayout(raw: unknown): TeamLayout | undefined {
 	return groups.length ? groups : undefined;
 }
 
-async function readTeamLayout(path: string, editing: boolean): Promise<{ layout: TeamLayout | undefined; revision: string }> {
+interface LayoutFile {
+	layout: TeamLayout | undefined;
+	revision: string;
+	file?: { mode: number; gid: number };
+}
+
+async function readTeamLayout(path: string, editing: boolean): Promise<LayoutFile> {
 	let handle: FileHandle;
 	try {
 		handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | (editing ? constants.O_NOFOLLOW : 0));
@@ -77,9 +83,11 @@ async function readTeamLayout(path: string, editing: boolean): Promise<{ layout:
 	}
 	let text: string;
 	let revision: string;
+	let file: NonNullable<LayoutFile["file"]>;
 	try {
 		const stat = await handle.stat();
-		if (!stat.isFile() || stat.size > MAX_FILE_BYTES || (editing && (stat.uid !== process.getuid?.() || (stat.mode & 0o022) !== 0))) throw new Error();
+		if (!stat.isFile() || stat.size > MAX_FILE_BYTES || (editing && stat.uid !== process.getuid?.())) throw new Error();
+		file = { mode: stat.mode & 0o777, gid: stat.gid };
 		const buf = Buffer.alloc(MAX_FILE_BYTES + 1);
 		let offset = 0;
 		while (offset < buf.length) {
@@ -102,14 +110,14 @@ async function readTeamLayout(path: string, editing: boolean): Promise<{ layout:
 	} catch {
 		throw new Error("team-layout.json is not valid JSON");
 	}
-	return { layout: parseTeamLayout(raw), revision };
+	return { layout: parseTeamLayout(raw), revision, file };
 }
 
 export async function loadTeamLayout(path: string): Promise<TeamLayout | undefined> {
 	return (await readTeamLayout(path, false)).layout;
 }
 
-export function openTeamLayoutDraft(path: string): Promise<{ layout: TeamLayout | undefined; revision: string }> {
+export function openTeamLayoutDraft(path: string): Promise<LayoutFile> {
 	return readTeamLayout(path, true);
 }
 
@@ -125,15 +133,18 @@ export async function saveTeamLayoutDraft(path: string, revision: string, groups
 		try {
 			await handle.writeFile(data);
 			await handle.sync();
+			let current;
+			try { current = await openTeamLayoutDraft(path); }
+			catch { throw new LayoutDraftError("The layout changed or cannot be read. Reopen the editor before saving."); }
+			if (current.revision !== revision) throw new LayoutDraftError("The layout changed. Reopen the editor before saving.");
+			if (!allowed()) throw new LayoutDraftError("Layout access changed. Reopen the editor before saving.");
+			// Match the existing file, including shared write access, without yielding before the rename.
+			if (current.file) {
+				if (fstatSync(handle.fd).gid !== current.file.gid) fchownSync(handle.fd, -1, current.file.gid);
+				fchmodSync(handle.fd, current.file.mode);
+			}
+			renameSync(tmp, path);
 		} finally { await handle.close(); }
-		let current;
-		try { current = await openTeamLayoutDraft(path); }
-		catch { throw new LayoutDraftError("The layout changed or cannot be read. Reopen the editor before saving."); }
-		if (current.revision !== revision) throw new LayoutDraftError("The layout changed. Reopen the editor before saving.");
-		if (!allowed()) throw new LayoutDraftError("Layout access changed. Reopen the editor before saving.");
-		// No yield between the in-process permission check and the filesystem commit.
-		try { renameSync(tmp, path); }
-		catch { throw new Error("Could not save the layout file."); }
 	} finally { await rm(tmp, { force: true }).catch(() => {}); }
 }
 

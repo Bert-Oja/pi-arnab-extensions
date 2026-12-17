@@ -122,13 +122,14 @@ hub configuration:
 Omitting this setting or using `[]` disables browser editing. The editor requires
 visibility of all registered agents and also refuses a layout containing UUIDs
 outside the current roster. It never grants access to agents. If an obsolete
-UUID prevents editing, update the file on the hub first. Symlinked layouts and
-files writable by other users can still be read but cannot be saved from the UI.
+UUID prevents editing, update the file on the hub first. To edit from the
+browser, use a regular file owned by the hub account, not a symlink.
 
 [Save in the editor](using-the-console.md#edit-the-sidebar-layout) applies the
-change live and writes `team-layout.json` atomically. If the file or the roster
-changed after you opened the editor, reopen it before saving. Avoid making
-manual edits at the same time as browser edits.
+change live and replaces `team-layout.json` atomically, keeping the existing
+permissions and owning group. If the file or the roster changed after you opened
+the editor, reopen it before saving. Avoid making manual edits at the same time
+as browser edits.
 
 ## Access: who may see and talk to which agent
 

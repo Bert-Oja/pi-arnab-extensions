@@ -120,7 +120,23 @@ test("save refuses both a manual file change and stale team-tag placement", asyn
 	assert.equal(await readFile(path, "utf8"), manual);
 });
 
-test("revocation disables open drafts; the editor refuses symlinks and unsafe files", async (t) => {
+test("a shared-writable layout can be edited without changing its mode or owning group", async (t) => {
+	const { fx, path } = await server(t);
+	await writeFile(path, '{"groups":[]}');
+	await chmod(path, 0o664);
+	const original = await lstat(path);
+	const editor = await openBrowser(fx, (await login(fx)).cookie!);
+	const before = await openDraft(editor);
+	const result = await request(editor, { type: "layoutEdit", action: "save", revision: before.revision, groups: teamGroups }, (r) => !!r.saved || !!r.error);
+	assert.equal(result.saved, true, result.error);
+	assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { groups: teamGroups });
+	const saved = await lstat(path);
+	assert.equal(saved.mode & 0o777, 0o664);
+	assert.equal(saved.gid, original.gid);
+	assert.deepEqual((await openDraft(editor)).groups, teamGroups);
+});
+
+test("revocation disables open drafts; the editor refuses symlinks and invalid UTF-8", async (t) => {
 	const { fx, config, path } = await server(t);
 	const cookie = (await login(fx)).cookie!;
 	const editor = await openBrowser(fx, cookie);
@@ -139,12 +155,7 @@ test("revocation disables open drafts; the editor refuses symlinks and unsafe fi
 	assert.equal(await readFile(original, "utf8"), '{"groups":[]}');
 	assert.equal((await lstat(path)).isSymbolicLink(), true);
 	await unlink(path);
-	await writeFile(path, '{"groups":[]}');
-	await chmod(path, 0o664);
-	const writable = await request(editor, { type: "layoutEdit", action: "open" }, (r) => !!r.error);
-	assert.equal(writable.draft, undefined);
-	await chmod(path, 0o600);
-	await writeFile(path, Buffer.from([0x7b, 0xff, 0x7d]));
+	await writeFile(path, Buffer.from([0x7b, 0xff, 0x7d]), { mode: 0o600 });
 	const invalid = await request(editor, { type: "layoutEdit", action: "open" }, (r) => !!r.error);
 	assert.equal(invalid.draft, undefined);
 });
