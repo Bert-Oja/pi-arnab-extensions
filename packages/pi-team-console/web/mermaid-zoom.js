@@ -9,6 +9,19 @@ let listening = false;
 
 export const fitScale = (image, width, height, upscale = false) => Math.min(upscale ? Infinity : 1, width / image.w, height / image.h);
 export const clampZoom = (zoom) => Math.max(1, Math.min(MAX_ZOOM, zoom));
+export const zoomLabel = (zoom) => `${Math.round(zoom * 100) / 100}×`;
+
+export function mermaidControlIcon(path) {
+	const ns = "http://www.w3.org/2000/svg";
+	const icon = document.createElementNS(ns, "svg");
+	icon.setAttribute("viewBox", "0 0 16 16");
+	icon.setAttribute("aria-hidden", "true");
+	icon.setAttribute("focusable", "false");
+	const stroke = document.createElementNS(ns, "path");
+	stroke.setAttribute("d", path);
+	icon.append(stroke);
+	return icon;
+}
 
 export function compactHeight(viewportHeight, availableHeight) {
 	return Math.min(0.55 * viewportHeight, 480, availableHeight);
@@ -43,17 +56,24 @@ export function enableMermaidZoom(scroll, img, image, toolbar, { measure, maximi
 	let zoom = saved?.zoom ?? 1;
 	let fit = 0;
 	let drag, touch;
-	const button = (label, title) => {
+	const button = (label, title, path) => {
 		const el = document.createElement("button");
 		el.type = "button";
-		el.textContent = label;
+		if (path) el.append(mermaidControlIcon(path));
+		else el.textContent = label;
 		el.title = title;
 		el.setAttribute("aria-label", title);
 		toolbar.append(el);
 		return el;
 	};
-	const out = button("−", "Zoom out");
-	const plus = button("+", "Zoom in");
+	const out = button("−", "Zoom out", "M4 8h8");
+	const readout = maximized ? document.createElement("span") : null;
+	if (readout) {
+		readout.className = "mermaid-zoom-readout";
+		readout.title = "Zoom relative to Fit";
+		toolbar.append(readout);
+	}
+	const plus = button("+", "Zoom in", "M4 8h8M8 4v8");
 	const reset = button("Fit", "Fit diagram");
 	const position = () => ({ x: scroll.scrollLeft, y: scroll.scrollTop });
 	const center = () => ({ x: scroll.clientWidth / 2, y: scroll.clientHeight / 2 });
@@ -77,6 +97,10 @@ export function enableMermaidZoom(scroll, img, image, toolbar, { measure, maximi
 		img.style.width = `${Math.max(1, Math.floor(image.w * fit * zoom))}px`;
 		img.style.height = `${Math.max(1, Math.floor(image.h * fit * zoom))}px`;
 		scroll.dataset.zoomed = String(zoom > 1);
+		if (readout) {
+			const label = zoomLabel(zoom);
+			if (readout.textContent !== label) readout.textContent = label;
+		}
 		// Keep focus on a control after it reaches a limit. Aria-disabled plus the
 		// clamped handlers prevents extra zoom without losing keyboard focus.
 		out.setAttribute("aria-disabled", String(zoom === 1));
@@ -175,14 +199,15 @@ export function enableMermaidZoom(scroll, img, image, toolbar, { measure, maximi
 	return { snapshot, layout };
 }
 
-export function enableInlineMermaidZoom(scroll, img, image, toolbar, summary, saved) {
+export function enableInlineMermaidZoom(scroll, img, image, header, toolbar, summary, saved) {
 	const options = toolbar.parentElement;
 	const controlsBottom = () => Math.max(toolbar.getBoundingClientRect().bottom, summary.getBoundingClientRect().bottom);
 	const state = enableMermaidZoom(scroll, img, image, toolbar, {
 		saved,
 		measure: () => {
 			const box = scroll.getBoundingClientRect();
-			const overhead = Math.ceil(controlsBottom() - options.getBoundingClientRect().top);
+			// Leave room for the header and footer controls, but not the optional source below.
+			const overhead = Math.ceil(box.top - header.getBoundingClientRect().top + controlsBottom() - box.bottom);
 			return { width: box.width, height: compactHeight(window.innerHeight, Math.max(1, feed.clientHeight - overhead - 2 * GUTTER)) };
 		},
 	});
@@ -204,7 +229,9 @@ export function enableInlineMermaidZoom(scroll, img, image, toolbar, summary, sa
 			});
 			observer.observe(feed);
 		}
+		optionLayouts.set(header, state.layout);
 		optionLayouts.set(options, state.layout);
+		observer.observe(header);
 		observer.observe(scroll);
 		observer.observe(options);
 	}

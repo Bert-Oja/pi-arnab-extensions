@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 // @ts-expect-error The browser modules are plain JavaScript without type declarations.
-import { clampZoom, compactHeight, fitScale, zoomAnchor, zoomOffset } from "../web/mermaid-zoom.js";
+import { clampZoom, compactHeight, fitScale, zoomAnchor, zoomLabel, zoomOffset } from "../web/mermaid-zoom.js";
 
 test("fit stays within the bubble and height cap without upscaling small diagrams", () => {
 	assert.equal(fitScale({ w: 1200, h: 100 }, 300, 400), .25);
@@ -17,6 +17,13 @@ test("modal Fit enlarges small diagrams and respects both dimensions of the moda
 	assert.equal(compactHeight(740, 510), 407.00000000000006);
 	assert.equal(compactHeight(1000, 510), 480);
 	assert.equal(compactHeight(740, 240), 240);
+});
+
+test("modal zoom readout uses Fit-relative multipliers without trailing zeros", () => {
+	assert.equal(zoomLabel(1), "1×");
+	assert.equal(zoomLabel(1.5), "1.5×");
+	assert.equal(zoomLabel(3.375), "3.38×");
+	assert.equal(zoomLabel(5), "5×");
 });
 
 test("pinching keeps the diagram point under the moving midpoint", () => {

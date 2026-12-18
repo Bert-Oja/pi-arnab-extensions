@@ -1,5 +1,5 @@
 import DOMPurify from "./vendor/purify.js";
-import { enableInlineMermaidZoom, enableMermaidZoom, mermaidViewState, resetMermaidZoomObservers } from "./mermaid-zoom.js";
+import { enableInlineMermaidZoom, enableMermaidZoom, mermaidControlIcon, mermaidViewState, resetMermaidZoomObservers } from "./mermaid-zoom.js";
 
 const MAX_SOURCE = 8_000;
 const MAX_SVG = 256_000;
@@ -76,7 +76,7 @@ function zoomToolbar() {
 	return toolbar;
 }
 
-function maximizeDiagram(diagram, trigger, key) {
+function openDiagram(diagram, trigger, key) {
 	if (dialog) return;
 	const feed = trigger.closest(".feed");
 	const triggerOffset = trigger.getBoundingClientRect().top - feed.getBoundingClientRect().top;
@@ -92,13 +92,16 @@ function maximizeDiagram(diagram, trigger, key) {
 	const toolbar = zoomToolbar();
 	const close = document.createElement("button");
 	close.type = "button";
-	close.textContent = "Close";
+	close.append(mermaidControlIcon("m10 4-4 4 4 4"), "Back to chat");
 	close.autofocus = true;
 	close.onclick = () => panel.close();
-	header.append(title, toolbar, close);
+	header.append(close, title);
+	const footer = document.createElement("div");
+	footer.className = "mermaid-dialog-footer";
+	footer.append(toolbar);
 	const { scroll, img } = diagramViewport(diagram, "Mermaid diagram");
 	img.onerror = () => panel.close();
-	panel.append(header, scroll);
+	panel.append(header, scroll, footer);
 	// Keep chat shortcuts and reading-mode gestures out of the dialog. Native
 	// dialog behavior still handles Escape, modal focus, and inert background.
 	panel.addEventListener("keydown", (event) => event.stopPropagation());
@@ -109,7 +112,7 @@ function maximizeDiagram(diagram, trigger, key) {
 		dialog = undefined;
 		// Incoming replies can rebuild the feed while the dialog is open.
 		const replacement = !trigger.isConnected && key
-			? [...feed.querySelectorAll(".mermaid-diagram")].find((figure) => stateKeys.get(figure) === key)?.querySelector(".mermaid-maximize")
+			? [...feed.querySelectorAll(".mermaid-diagram")].find((figure) => stateKeys.get(figure) === key)?.querySelector(".mermaid-open")
 			: null;
 		const target = trigger.isConnected ? trigger : replacement;
 		if (!target) return;
@@ -159,8 +162,18 @@ function display(pre, diagram) {
 	const controls = document.createElement("div");
 	controls.className = "mermaid-options";
 	controls.append(toolbar, details);
-	// Lead with the controls so Maximize stays reachable above a folded chart.
-	figure.append(controls, scroll);
+	const header = document.createElement("div");
+	header.className = "mermaid-inline-header";
+	const title = document.createElement("span");
+	title.textContent = "Mermaid diagram";
+	const open = document.createElement("button");
+	open.type = "button";
+	open.className = "mermaid-open";
+	open.textContent = "View larger";
+	open.setAttribute("aria-haspopup", "dialog");
+	header.append(title, open);
+	// Keep View larger reachable above a folded chart.
+	figure.append(header, scroll, controls);
 	const key = stateKeys.get(pre);
 	stateKeys.set(figure, key);
 	const saved = views.get(key);
@@ -168,14 +181,8 @@ function display(pre, diagram) {
 	pre.replaceWith(figure);
 	details.append(pre);
 	pre.removeAttribute("data-mermaid-source");
-	enableInlineMermaidZoom(scroll, img, diagram, toolbar, summary, saved);
-	const maximize = document.createElement("button");
-	maximize.type = "button";
-	maximize.className = "mermaid-maximize";
-	maximize.textContent = "Maximize";
-	maximize.setAttribute("aria-haspopup", "dialog");
-	maximize.onclick = () => maximizeDiagram(diagram, maximize, key);
-	toolbar.append(maximize);
+	open.onclick = () => openDiagram(diagram, open, key);
+	enableInlineMermaidZoom(scroll, img, diagram, header, toolbar, summary, saved);
 }
 
 async function next() {

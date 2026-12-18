@@ -356,30 +356,45 @@ body.show-terminal .toast { pointer-events:none; }
 .md h1,.md h2,.md h3,.md h4 { margin:.7em 0 .3em; line-height:1.25; } .md h1 { font-size:1.3em; } .md h2 { font-size:1.18em; } .md h3,.md h4 { font-size:1.05em; }
 .md hr { border:0; border-top:1px solid var(--line); }
 .md img { max-width:100%; }
-.md .mermaid-diagram { margin:.6em 0; }
-.mermaid-scroll { overflow:auto; border-radius:8px; background:#fff; color:#222; touch-action:pan-y; }
+.md .mermaid-diagram { display:grid; grid-template-columns:minmax(0,1fr); margin:.6em 0; padding:0 8px; border:1px solid var(--line); border-radius:9px; background:var(--bg); }
+.mermaid-inline-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; column-gap:8px; padding-inline:7px; color:var(--muted); font-size:12px; }
+.mermaid-scroll { overflow:auto; border-radius:6px; background:#fff; color:#222; touch-action:pan-y; }
 .mermaid-scroll img { display:block; user-select:none; }
 .mermaid-scroll[data-zoomed="true"] { touch-action:none; cursor:grab; }
 .md .mermaid-scroll[data-zoomed="true"] img { max-width:none; }
 .mermaid-scroll.dragging { cursor:grabbing; }
-.mermaid-options { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; margin-bottom:4px; }
-.mermaid-controls { display:flex; flex-wrap:wrap; gap:4px; }
-.mermaid-controls button, .mermaid-dialog-header > button { min-width:30px; min-height:28px; padding:0 6px; background:var(--panel2); color:var(--text); border:1px solid var(--line); border-radius:5px; cursor:pointer; font-size:12px; }
+.mermaid-options { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; column-gap:8px; }
+.mermaid-controls { display:flex; flex-wrap:wrap; align-items:center; }
+:is(.mermaid-controls button, .mermaid-open, .mermaid-dialog-header button, .mermaid-options summary) { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:44px; padding:0 7px; background:transparent; color:var(--text); border:0; border-radius:7px; cursor:pointer; font-size:12px; }
+.mermaid-controls button, .mermaid-dialog-header button { min-width:44px; }
 .mermaid-controls button[aria-disabled="true"] { cursor:default; color:var(--muted); }
+.mermaid-open, .mermaid-dialog-header button { color:var(--accent); font-weight:650; }
+.mermaid-open { margin-right:-7px; }
+:is(.mermaid-controls, .mermaid-dialog-header) button svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
 .mermaid-options details { min-width:0; }
 .mermaid-options details[open] { flex-basis:100%; }
-.mermaid-options summary { cursor:pointer; color:var(--muted); font-size:12px; width:fit-content; }
-.mermaid-dialog[open] { position:fixed; inset:0; margin:auto; width:calc(100% - 32px); height:calc(var(--app-h, 100dvh) - 32px); max-width:none; max-height:none; padding:10px; display:grid; grid-template-rows:auto minmax(0,1fr); gap:8px; overflow:hidden; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; }
+.mermaid-options summary { color:var(--muted); width:fit-content; list-style:none; }
+.mermaid-options summary::-webkit-details-marker { display:none; }
+.mermaid-options summary::after { content:""; width:5px; height:5px; margin-left:2px; border-right:1px solid; border-top:1px solid; transform:rotate(45deg); }
+.mermaid-options details[open] summary::after { transform:rotate(135deg); }
+@media (hover:hover) {
+  :is(.mermaid-controls button:not([aria-disabled="true"]), .mermaid-open, .mermaid-dialog-header button, .mermaid-options summary):hover { background:var(--panel2); }
+}
+:is(.mermaid-controls button:not([aria-disabled="true"]), .mermaid-open, .mermaid-dialog-header button, .mermaid-options summary):active { background:var(--accent-bg); }
+:is(.mermaid-controls button, .mermaid-open, .mermaid-dialog-header button, .mermaid-options summary, .mermaid-scroll):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.mermaid-dialog[open] { position:fixed; inset:0; margin:auto; width:calc(100% - 32px); height:calc(var(--app-h, 100dvh) - 32px); max-width:none; max-height:none; padding:0 8px; display:grid; grid-template-rows:auto minmax(0,1fr) auto; overflow:hidden; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; }
 .mermaid-dialog::backdrop { background:rgba(0,0,0,.75); }
-.mermaid-dialog-header { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
-.mermaid-dialog-header h2 { font-size:14px; margin:0 auto 0 0; }
-.mermaid-dialog-header button { min-height:36px; }
-.mermaid-dialog .mermaid-scroll { display:flex; flex-direction:column; min-width:0; min-height:0; overscroll-behavior:contain; touch-action:none; }
+.mermaid-dialog-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; column-gap:6px; padding:6px 8px; }
+.mermaid-dialog-header h2 { font-size:12px; font-weight:500; color:var(--muted); margin:0 0 0 auto; }
+.mermaid-dialog .mermaid-scroll { display:flex; flex-direction:column; min-width:0; min-height:0; border-radius:10px; overscroll-behavior:contain; touch-action:none; }
 .mermaid-dialog .mermaid-scroll img { flex:none; margin:auto; }
+.mermaid-dialog-footer { display:flex; justify-content:center; padding:10px 0 max(12px, env(safe-area-inset-bottom)); }
+.mermaid-dialog-footer .mermaid-controls { justify-content:center; gap:2px; border:1px solid var(--line); border-radius:999px; padding:2px 4px; background:var(--bg); }
+.mermaid-dialog-footer button { border-radius:999px; }
+.mermaid-zoom-readout { min-width:5ch; text-align:center; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
 body:has(.mermaid-dialog[open]) .feed { overflow:hidden; }
 @media (max-width:780px) {
   .mermaid-dialog[open] { width:100%; height:var(--app-h, 100dvh); margin:0; border:0; border-radius:0; }
-  .mermaid-dialog-header button { min-width:40px; min-height:44px; }
 }
 .katex-display { overflow-x:auto; overflow-y:hidden; padding:2px 0; }
 .tools { display:flex; flex-wrap:wrap; gap:6px; margin-left:44px; }
