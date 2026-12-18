@@ -85,6 +85,10 @@ const SECURITY_HEADERS: Record<string, string> = {
 	"X-Frame-Options": "DENY",
 };
 
+const MERMAID_VENDOR = "/vendor/mermaid.min.js";
+const MERMAID_WORKER = "mermaid-worker.js";
+const MERMAID_WORKER_CSP = "default-src 'none'; script-src 'self'; connect-src 'none'";
+
 const CONTENT_TYPES: Record<string, string> = {
 	".html": "text/html; charset=utf-8",
 	".js": "text/javascript; charset=utf-8",
@@ -178,12 +182,16 @@ function defaultVendor(): { files: Record<string, string>; fontsDir: string } {
 	const marked = dirOf("marked");
 	const purify = dirOf("dompurify");
 	const katex = dirOf("katex");
+	let mermaid: string | undefined;
+	try { mermaid = require.resolve("mermaid/dist/mermaid.min.js"); }
+	catch { /* A checkout without updated dependencies can still show the source. */ }
 	return {
 		files: {
 			"/vendor/marked.js": join(marked, "marked.esm.js"),
 			"/vendor/purify.js": join(purify, "purify.es.mjs"),
 			"/vendor/katex.mjs": join(katex, "katex.mjs"),
 			"/vendor/katex.css": join(katex, "katex.min.css"),
+			...(mermaid ? { [MERMAID_VENDOR]: mermaid } : {}),
 		},
 		fontsDir: join(katex, "fonts"),
 	};
@@ -269,6 +277,7 @@ export class Hub {
 	private readonly cookieName: string;
 	private readonly webRoot: string;
 	private readonly vendor: Record<string, string>;
+	private mermaid = false;
 	private readonly fontsDir: string;
 	private registry = new Map<string, RegistryAgent>();
 	private registrySignature = "";
@@ -370,6 +379,9 @@ export class Hub {
 	// ── lifecycle ──────────────────────────────────────────────────────────────
 
 	async start(): Promise<void> {
+		const bundle = this.vendor[MERMAID_VENDOR];
+		this.mermaid = Boolean(bundle && await Promise.all([bundle, join(this.webRoot, MERMAID_WORKER), join(this.webRoot, "mermaid-diagrams.js")]
+			.map((path) => stat(path).then((info) => info.isFile(), () => false))).then((present) => present.every(Boolean)));
 		try {
 			this.teamLayout = await loadTeamLayout(this.options.paths.teamLayoutFile);
 		} catch (error) {
@@ -1074,6 +1086,7 @@ export class Hub {
 			// with npm installs and may be cached.
 			"Cache-Control": this.vendor[path] || path.startsWith("/vendor/") ? "no-cache" : "no-store",
 			...SECURITY_HEADERS,
+			...(file === join(this.webRoot, MERMAID_WORKER) ? { "Content-Security-Policy": MERMAID_WORKER_CSP } : {}),
 		});
 		res.end(req.method === "HEAD" ? undefined : bytes);
 	}
@@ -1501,7 +1514,7 @@ export class Hub {
 			} else this.rememberEphemeral(message.sessionId);
 			this.terminal.validate();
 			this.scheduleEphemeralExpiry();
-			this.send(ws, { type: "welcome", protocol: PROTOCOL_VERSION });
+			this.send(ws, { type: "welcome", protocol: PROTOCOL_VERSION, ...(this.mermaid ? { capabilities: { mermaid: true } } : {}) });
 			if (this.startingSession?.key === message.sessionId && message.ephemeral === true && !reg && this.activeAgent(message.sessionId)?.ws === ws) {
 				this.startingSession.ready(true);
 			}

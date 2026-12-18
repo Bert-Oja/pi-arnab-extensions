@@ -420,7 +420,7 @@ export type HubToBridge =
 	| ReloadAgent
 	| { type: "sessionClose"; requestId: string; expiresAt: number }
 	| PromptFromWeb
-	| { type: "welcome"; protocol: number }
+	| { type: "welcome"; protocol: number; capabilities?: { mermaid?: true } }
 	| { type: "error"; message: string }
 	| { type: "flagResult"; requestId: string; ok: boolean; error?: string }
 	| { type: "usersResult"; requestId: string; users: Array<{ id: string; displayName: string }> };

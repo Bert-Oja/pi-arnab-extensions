@@ -101,6 +101,8 @@ const PURIFY_CONFIG = {
 	ADD_TAGS: ["semantics", "annotation"],
 	ADD_ATTR: ["encoding"],
 	FORBID_TAGS: ["style", "form", "input", "textarea", "select", "button", "iframe", "object", "embed", "link", "meta", "base"],
+	// Only the code-fence renderer can create a diagram placeholder after sanitization.
+	FORBID_ATTR: ["data-mermaid-source"],
 };
 
 // Code fences and code spans (matched first so math inside them is left alone).
@@ -120,7 +122,7 @@ function stashMath(text, stash, nonce) {
 	const plain = (segment) =>
 		segment.replace(MATH_RE, (_all, a, b, c, d) => {
 			const tex = a ?? b ?? c ?? d;
-			stash.push({ tex, display: a !== undefined || b !== undefined });
+			stash.push({ raw: _all, tex, display: a !== undefined || b !== undefined });
 			return `zqmath${nonce}n${stash.length - 1}zq`;
 		});
 	let out = "";
@@ -140,8 +142,8 @@ export function plainInline(text) {
 }
 
 /** Markdown (+ KaTeX math) -> sanitized HTML string. */
-export function renderMarkdown(text) {
-	return renderWith(text, false);
+export function renderMarkdown(text, diagrams = false) {
+	return renderWith(text, false, diagrams);
 }
 
 /** Inline markdown and math only (no paragraphs or blocks), for one-line titles. */
@@ -149,15 +151,34 @@ export function renderInline(text) {
 	return renderWith(text, true);
 }
 
-function renderWith(text, inline) {
+function renderWith(text, inline, diagrams = false) {
 	const nonce = Math.random().toString(36).slice(2, 10).replace(/[^a-z0-9]/g, "x");
 	const stash = [];
+	const sources = [];
+	const options = { gfm: true, breaks: true, async: false };
+	if (diagrams) {
+		const renderer = new marked.Renderer();
+		const plainCode = renderer.code.bind(renderer);
+		renderer.code = (token) => {
+			if (token.lang?.trim().toLowerCase() !== "mermaid" || sources.length >= 4) return plainCode(token);
+			return `<pre>zqdiagram${nonce}n${sources.push(token.text) - 1}zq</pre>`;
+		};
+		options.renderer = renderer;
+	}
 	let html;
 	try {
-		html = (inline ? marked.parseInline : marked.parse)(stashMath(String(text ?? ""), stash, nonce), { gfm: true, breaks: true, async: false });
+		html = (inline ? marked.parseInline : marked.parse)(stashMath(String(text ?? ""), stash, nonce), options);
 	} catch {
 		html = inline ? esc(text) : `<pre>${esc(text)}</pre>`;
 	}
-	html = html.replace(new RegExp(`zqmath${nonce}n(\\d+)zq`, "g"), (_m, i) => (stash[i] ? texHtml(stash[i].tex, stash[i].display) : ""));
-	return DOMPurify.sanitize(html, PURIFY_CONFIG);
+	const mathTokens = new RegExp(`zqmath${nonce}n(\\d+)zq`, "g");
+	html = html.replace(mathTokens, (_m, i) => (stash[i] ? texHtml(stash[i].tex, stash[i].display) : ""));
+	const safe = DOMPurify.sanitize(html, PURIFY_CONFIG);
+	if (!sources.length) return safe;
+	return safe.replace(new RegExp(`<pre>zqdiagram${nonce}n(\\d+)zq</pre>`, "g"), (match, i) => {
+		if (sources[i] === undefined) return match;
+		// Math can have been stashed inside a fence nested in a quote or list.
+		const source = sources[i].replace(mathTokens, (token, j) => stash[j]?.raw ?? token);
+		return `<pre data-mermaid-source><code>${esc(source)}</code></pre>`;
+	});
 }

@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { parseAccess, type AccessConfig } from "../src/access.ts";
 import piTeamConsole, { STARTUP_COUNT_RETRY_MS } from "../src/bridge/index.ts";
 import { BridgeClient } from "../src/bridge/client.ts";
 import { classifyForeignUserText, customNoteText, formatLimit, formatWebPrompt, toolLabel } from "../src/bridge/format.ts";
+import type { HubOptions } from "../src/hub/hub.ts";
 import type { AgentStatus, HubToBrowser } from "../src/protocol.ts";
 import { KEY, KEY2, PNG, agentOf, agentsMsg, fixture, login, openBrowser } from "./helpers.ts";
 
@@ -210,8 +213,9 @@ async function withExtension(
 		cwd: string;
 	}) => Promise<void>,
 	access?: AccessConfig,
+	hub: Partial<HubOptions> = {},
 ): Promise<void> {
-	const fx = await fixture(undefined, undefined, access ? { access } : {});
+	const fx = await fixture(undefined, undefined, { ...hub, ...(access ? { access } : {}) });
 	const cwd = await mkdtemp(join(tmpdir(), "pwu-cwd-"));
 	await writeFile(join(fx.dir, "config.json"), "{}");
 	const previous = process.env.PI_TEAM_CONSOLE_DIR;
@@ -241,6 +245,33 @@ async function withExtension(
 
 const messageWith = (text: string) => (m: HubToBrowser): m is Extract<HubToBrowser, { type: "message" }> =>
 	m.type === "message" && m.message.text === text;
+
+test("a supporting hub gives a transient Mermaid prompt hint; an older hub on reconnect does not", async () => {
+	const webRoot = fileURLToPath(new URL("../web", import.meta.url));
+	const vendor = { "/vendor/mermaid.min.js": createRequire(import.meta.url).resolve("mermaid/dist/mermaid.min.js") };
+	await withExtension(async ({ fx, browser, fake, ctx }) => {
+		const run = () => fake.results("before_agent_start", { systemPrompt: "Other hooks remain." }, ctx);
+		const hint = "Team Console renders fenced `mermaid` code blocks as diagrams in your replies. Use Mermaid when a diagram would communicate something more clearly than text alone.";
+		browser.close();
+		for (let i = 0; i < 2; i++) assert.deepEqual(await run(), [{ systemPrompt: `Other hooks remain.\n\n${hint}` }]);
+		assert.deepEqual(fake.sent, []);
+		const worker = await fetch(`${fx.base}/mermaid-worker.js`, { method: "HEAD" });
+		assert.equal(worker.status, 200);
+		assert.equal(worker.headers.get("content-security-policy"), "default-src 'none'; script-src 'self'; connect-src 'none'");
+		const bundle = await fetch(`${fx.base}/vendor/mermaid.min.js`, { method: "HEAD" });
+		assert.equal(bundle.status, 200);
+		assert.match(bundle.headers.get("content-type") ?? "", /javascript/);
+		const restarted = await fx.restart();
+		const nextBrowser = await openBrowser(restarted, (await login(restarted)).cookie!);
+		try {
+			await nextBrowser.waitFor((m) => agentsMsg(m) && agentOf(m)?.connected === true, "connected to old hub");
+			assert.deepEqual(await run(), [undefined]);
+		} finally {
+			nextBrowser.close();
+			await restarted.cleanup();
+		}
+	}, undefined, { webRoot, vendor });
+});
 
 test("with no hub config on the machine the bridge stays inert", async () => {
 	const fx = await fixture();

@@ -5,6 +5,7 @@ import { toolChipText } from "./subagent-models.js";
 import { latestLabel, liveAction, needsMoreNewer, showLatest, wantsNewer } from "./history-window.js";
 import { esc, renderInline, renderMarkdown, stripTagLine, parseTags, fmtTime, dur } from "./render.js";
 import { imagePath } from "./paths.js";
+import { renderMermaid } from "./mermaid-diagrams.js";
 
 const $ = (id) => document.getElementById(id);
 const FOLD_OVER = 320; // fold bubbles taller than this ...
@@ -19,12 +20,12 @@ const mdCache = new Map();
 export const setStick = (v) => (stick = v);
 export const resetRead = () => readSent.clear();
 
-function md(id, text, strip) {
-	const key = `${id}|${strip ? 1 : 0}`;
+function md(id, text, strip, diagrams = false) {
+	const key = `${id}|${strip ? 1 : 0}|${diagrams ? 1 : 0}`;
 	let html = mdCache.get(key);
 	if (html === undefined) {
 		if (mdCache.size > 1500) mdCache.clear();
-		html = renderMarkdown(strip ? stripTagLine(text) : text);
+		html = renderMarkdown(strip ? stripTagLine(text) : text, diagrams);
 		mdCache.set(key, html);
 	}
 	return html;
@@ -127,7 +128,7 @@ function botHtml(m, marks, newestId) {
 	const cleared = marks.flag?.state === "cleared" && !marks.highlight
 		? `<div class="cleared-note">✓ ${marks.flag.answered ? "Answered" : "Reviewed"} by ${esc(nameOf(marks.flag.clearedBy))}${marks.flag.clearedAt ? ` · ${esc(fmtTime(marks.flag.clearedAt))}` : ""}</div>`
 		: "";
-	return head + `<div class="bubble">${taglineHtml(marks)}<div class="body md"${foldable ? ` data-fold="1" data-id="${esc(m.id)}"` : ""}>${md(m.id, m.text, !!(marks.flag || marks.highlight))}</div>` +
+	return head + `<div class="bubble">${taglineHtml(marks)}<div class="body md"${foldable ? ` data-fold="1" data-id="${esc(m.id)}"` : ""}>${md(m.id, m.text, !!(marks.flag || marks.highlight), m.role === "assistant")}</div>` +
 		(foldable ? '<div class="more" hidden></div>' : "") + flagbar + cleared + `</div>${actionsHtml(marks, true)}</div></div>`;
 }
 
@@ -222,6 +223,11 @@ export function renderFeed(mode = "keep") {
 	if (mode === "replace") stick = !store.hasNewer;
 	if (mode === "reveal") stick = false;
 	feed.innerHTML = feedHtml();
+	renderMermaid(feed, () => {
+		applyFolding();
+		if (stick && !store.hasNewer) feed.scrollTop = feed.scrollHeight;
+		updateLatest();
+	});
 	applyFolding();
 	if (mode === "replace" || (mode === "append" && stick)) feed.scrollTop = feed.scrollHeight;
 	else if (mode === "prepend") feed.scrollTop = prevTop + (feed.scrollHeight - prevHeight);

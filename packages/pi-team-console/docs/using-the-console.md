@@ -149,6 +149,12 @@ Team tags, access rules, pins, and mutes are not changed by the editor.
   `Ctrl+End` does the same, and sending a message returns you to the newest.
   New messages are not inserted into a window in the middle (that would leave a
   hole), and the read cursor does not advance until the newest are shown.
+- **Mermaid diagrams**: fenced `mermaid` blocks in agent replies render as
+  diagrams when scrolled into view. Scroll wide charts inside the message or
+  select **Show source** to read the code. Unsupported or invalid diagrams
+  remain plain code. This also works on earlier replies: the Console keeps the
+  original Markdown, not the rendered image. A connected agent gets a short
+  hint when its hub supports Mermaid, even if no browser tab is open.
 - **Phones**: scrolling the chat down folds the header, status bar and tabs away
   and leaves a slim line with the agent's name, state and open reviews;
   scrolling up, reaching the top, or tapping the slim line brings them back.

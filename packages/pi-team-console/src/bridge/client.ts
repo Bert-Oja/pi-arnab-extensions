@@ -38,6 +38,7 @@ export class BridgeClient {
 	private readonly options: BridgeClientOptions;
 	private ws: WebSocket | undefined;
 	private ready = false;
+	private mermaid = false;
 	private stopped = true;
 	private attempt = 0;
 	private timer: NodeJS.Timeout | undefined;
@@ -50,6 +51,10 @@ export class BridgeClient {
 
 	get connected(): boolean {
 		return this.ready;
+	}
+
+	get supportsMermaid(): boolean {
+		return this.ready && this.ws?.readyState === WebSocket.OPEN && this.mermaid;
 	}
 
 	start(): void {
@@ -118,6 +123,7 @@ export class BridgeClient {
 	}
 
 	private setReady(value: boolean): void {
+		if (!value) this.mermaid = false;
 		if (this.ready === value) return;
 		this.ready = value;
 		this.options.onConnectionChange?.(value);
@@ -149,6 +155,7 @@ export class BridgeClient {
 				return;
 			}
 			if (message.type === "welcome") {
+				this.mermaid = message.capabilities?.mermaid === true;
 				this.attempt = 0;
 				this.setReady(true);
 				const queued = this.outbox.splice(0);

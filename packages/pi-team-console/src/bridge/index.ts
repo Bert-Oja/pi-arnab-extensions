@@ -644,6 +644,12 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		}
 	}
 
+	// This is a per-run capability hint, not a message or a permanent system prompt edit.
+	pi.on("before_agent_start", ({ systemPrompt }) => {
+		if (!client?.supportsMermaid) return;
+		return { systemPrompt: systemPrompt + "\n\nTeam Console renders fenced `mermaid` code blocks as diagrams in your replies. Use Mermaid when a diagram would communicate something more clearly than text alone." };
+	});
+
 	function startBridge(ctx: AnyCtx): void {
 		if (!sessionId || client) return;
 		enabled = true;

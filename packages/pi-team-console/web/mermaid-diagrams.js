@@ -1,0 +1,130 @@
+import DOMPurify from "./vendor/purify.js";
+
+const MAX_SOURCE = 8_000;
+const MAX_SVG = 256_000;
+const TIMEOUT_MS = 5_000;
+const CACHE_MAX = 24;
+const cache = new Map();
+const visible = new Set();
+let worker, observer, active = false, resized;
+
+function fromWorker(source) {
+	return new Promise((resolve) => {
+		try { worker ??= new Worker(new URL("./mermaid-worker.js", import.meta.url)); }
+		catch { resolve(null); return; }
+		const current = worker;
+		const finish = (svg, restart = false) => {
+			clearTimeout(timeout);
+			current.onmessage = current.onerror = current.onmessageerror = null;
+			if (restart) { current.terminate(); worker = undefined; }
+			resolve(svg);
+		};
+		const timeout = setTimeout(() => finish(null, true), TIMEOUT_MS);
+		current.onmessage = ({ data }) => finish(data);
+		current.onmessageerror = current.onerror = () => finish(null, true);
+		try { current.postMessage(source); } catch { finish(null, true); }
+	});
+}
+
+function image(svg) {
+	if (typeof svg !== "string" || svg.length > MAX_SVG) return null;
+	// A separate purifier instance: Markdown's hooks are for HTML/KaTeX, not SVG.
+	// SVG styles are retained for the drawing, never inserted into the page DOM.
+	const fragment = DOMPurify(window).sanitize(svg, {
+		USE_PROFILES: { svg: true, svgFilters: true },
+		FORBID_TAGS: ["a", "image", "foreignObject", "script", "animate", "animateTransform", "set"],
+		FORBID_ATTR: ["href", "xlink:href"],
+		RETURN_DOM_FRAGMENT: true,
+	});
+	if (fragment.children.length !== 1) return null;
+	const element = fragment.firstElementChild;
+	if (!(element instanceof SVGSVGElement)) return null;
+	const { width, height } = element.viewBox.baseVal;
+	if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) return null;
+	const scale = Math.min(1, 2400 / width, 2400 / height);
+	const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+	element.setAttribute("width", w);
+	element.setAttribute("height", h);
+	const serialized = new XMLSerializer().serializeToString(element);
+	// Use image mode (no scripts, interaction, or external resources), not an
+	// inline SVG, object, or frame. A user can always inspect the retained source.
+	return { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serialized)}`, w, h };
+}
+
+function display(pre, diagram) {
+	if (!diagram) {
+		pre.title = "Diagram unavailable; showing Mermaid source";
+		return;
+	}
+	const figure = document.createElement("div");
+	figure.className = "mermaid-diagram";
+	const scroll = document.createElement("div");
+	scroll.className = "mermaid-scroll";
+	scroll.tabIndex = 0;
+	scroll.setAttribute("role", "region");
+	scroll.setAttribute("aria-label", "Mermaid diagram");
+	const img = new Image(diagram.w, diagram.h);
+	img.alt = "Mermaid diagram. Source is below.";
+	img.decoding = "async";
+	img.onerror = () => {
+		if (!figure.isConnected) return;
+		figure.replaceWith(pre);
+		resized?.();
+	};
+	img.src = diagram.src;
+	scroll.append(img);
+	const details = document.createElement("details");
+	const summary = document.createElement("summary");
+	summary.textContent = "Show source";
+	details.append(summary);
+	figure.append(scroll, details);
+	pre.replaceWith(figure);
+	details.append(pre);
+	pre.removeAttribute("data-mermaid-source");
+}
+
+async function next() {
+	if (active) return;
+	for (const pre of visible) {
+		visible.delete(pre);
+		if (!pre.isConnected) continue;
+		observer.unobserve(pre);
+		const source = pre.textContent;
+		if (!cache.has(source)) {
+			active = true;
+			let result = null;
+			try { result = image(await fromWorker(source)); } catch { /* Retain the original source. */ }
+			cache.set(source, result);
+			if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+			active = false;
+		}
+		if (pre.isConnected) {
+			display(pre, cache.get(source));
+			resized?.();
+		}
+	}
+}
+
+/** Re-observe after replacing the chat DOM. Offscreen and clipped blocks need no work. */
+export function renderMermaid(feed, onResize) {
+	observer?.disconnect();
+	visible.clear();
+	resized = onResize;
+	if (typeof IntersectionObserver !== "function" || typeof Worker !== "function") return;
+	for (const pre of feed.querySelectorAll("pre[data-mermaid-source]")) {
+		const source = pre.textContent;
+		if (!source || source.length > MAX_SOURCE) {
+			display(pre, null);
+			continue;
+		}
+		if (cache.has(source)) { display(pre, cache.get(source)); continue; }
+		observer ??= new IntersectionObserver((entries) => {
+			for (const entry of entries) {
+				if (entry.isIntersecting) visible.add(entry.target);
+				else visible.delete(entry.target);
+			}
+			void next();
+		}, { root: feed });
+		observer.observe(pre);
+	}
+}
