@@ -96,7 +96,7 @@ function display(pre, diagram) {
 	pre.replaceWith(figure);
 	details.append(pre);
 	pre.removeAttribute("data-mermaid-source");
-	enableMermaidZoom(scroll, img, diagram, toolbar, saved, (expanded) => resized?.(scroll, expanded));
+	enableMermaidZoom(scroll, img, diagram, toolbar, summary, saved, (expanded) => resized?.(scroll, expanded));
 }
 
 async function next() {
@@ -138,7 +138,7 @@ export function rememberMermaidViews(feed) {
 /** Re-observe after replacing the chat DOM. Offscreen and clipped blocks need no work. */
 export function renderMermaid(feed, onResize) {
 	observer?.disconnect();
-	resetMermaidZoomObservers();
+	resetMermaidZoomObservers(feed);
 	visible.clear();
 	resized = onResize;
 	if (typeof IntersectionObserver !== "function" || typeof Worker !== "function") return;

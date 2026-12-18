@@ -2,15 +2,18 @@ const MAX_ZOOM = 5;
 const STEP = 1.5;
 const views = new WeakMap();
 const viewports = new Set();
-let observer;
+const optionLayouts = new WeakMap();
+const GUTTER = 6;
+const REVEAL_SETTLE_MS = 400; // The mobile reading header can animate after a click or keypress.
+let feed, observer;
 let listening = false;
 
 export const fitScale = (image, width, height) => Math.min(1, width / image.w, height / image.h);
 export const clampZoom = (zoom) => Math.max(1, Math.min(MAX_ZOOM, zoom));
 
-export function diagramFits(image, width, viewportHeight) {
-	const compact = fitScale(image, width, Math.min(0.55 * viewportHeight, 480));
-	const tall = fitScale(image, width, 0.85 * viewportHeight);
+export function diagramFits(image, width, viewportHeight, availableHeight) {
+	const compact = fitScale(image, width, Math.min(0.55 * viewportHeight, 480, availableHeight));
+	const tall = fitScale(image, width, availableHeight);
 	const canExpand = Math.floor(image.h * tall) > Math.floor(image.h * compact);
 	return { compact, tall, canExpand };
 }
@@ -23,9 +26,17 @@ export function zoomOffset(anchor, point, zoom) {
 	return { x: anchor.x * zoom - point.x, y: anchor.y * zoom - point.y };
 }
 
-export function resetMermaidZoomObservers() {
+function layoutAll() {
+	for (const viewport of viewports) {
+		if (viewport.isConnected) views.get(viewport)?.layout();
+	}
+}
+
+export function resetMermaidZoomObservers(pane) {
 	observer?.disconnect();
 	viewports.clear();
+	feed = pane;
+	observer?.observe(feed);
 }
 
 export function mermaidViewState(scroll) {
@@ -33,10 +44,13 @@ export function mermaidViewState(scroll) {
 }
 
 /** Hold the viewport at Fit size; zooming changes its contents, not the chat layout. */
-export function enableMermaidZoom(scroll, img, image, toolbar, saved, onHeightChange) {
+export function enableMermaidZoom(scroll, img, image, toolbar, summary, saved, onHeightChange) {
 	let zoom = saved?.zoom ?? 1;
 	let expanded = saved?.expanded ?? false;
+	const options = toolbar.parentElement;
+	const controlsBottom = () => Math.max(toolbar.getBoundingClientRect().bottom, summary.getBoundingClientRect().bottom);
 	let fit = 0;
+	let revealUntil = 0;
 	let drag, touch;
 	const button = (label, title) => {
 		const el = document.createElement("button");
@@ -68,24 +82,51 @@ export function enableMermaidZoom(scroll, img, image, toolbar, saved, onHeightCh
 		reset.setAttribute("aria-disabled", String(zoom === 1));
 	}
 
+	function revealChart() {
+		if (!scroll.isConnected || performance.now() > revealUntil) return;
+		// Bring the whole chart and its controls into the pane, rather than
+		// aligning to just the button and risking a clipped top edge.
+		const top = feed.getBoundingClientRect().top + feed.clientTop;
+		const above = scroll.getBoundingClientRect().top - top - GUTTER;
+		const below = controlsBottom() - (top + feed.clientHeight - GUTTER);
+		const delta = above < 0 ? Math.floor(above) : below > 0 ? Math.ceil(below) : 0;
+		if (delta) {
+			feed.dispatchEvent(new Event("programmatic-scroll"));
+			feed.scrollTop += delta;
+		}
+	}
+
 	function layout() {
-		const { compact, tall, canExpand } = diagramFits(image, scroll.getBoundingClientRect().width, window.innerHeight);
-		if (!(compact > 0)) return;
-		if (!canExpand) expanded = false;
-		expand.hidden = !canExpand;
-		expand.textContent = expanded ? "Collapse height" : "Expand height";
-		expand.title = expand.textContent;
-		expand.setAttribute("aria-label", expand.textContent);
+		const width = scroll.getBoundingClientRect().width;
+		if (!(width > 0) || !feed.clientHeight) return;
+		const label = expanded ? "Collapse height" : "Expand height";
+		if (expand.textContent !== label) {
+			expand.textContent = label;
+			expand.title = label;
+			expand.setAttribute("aria-label", label);
+		}
+		// Include the button when measuring, so wrapping at a narrow width can't
+		// make the expand option repeatedly appear and disappear. Count the source
+		// toggle, not the code underneath it when it is open.
+		expand.hidden = false;
+		const overhead = controlsBottom() - scroll.getBoundingClientRect().bottom;
+		const available = Math.max(1, feed.clientHeight - Math.ceil(overhead) - 2 * GUTTER);
+		const { compact, tall, canExpand } = diagramFits(image, width, window.innerHeight, available);
+		// Keep Collapse available (and focused) if the pane momentarily shrinks so
+		// much that the expanded and compact sizes are the same.
+		expand.hidden = !canExpand && !expanded;
 		expand.setAttribute("aria-expanded", String(expanded));
-		const next = expanded ? tall : compact;
-		if (next === fit) return;
-		const old = fit;
-		const anchor = old && zoomAnchor(position(), center(), old * zoom);
-		fit = next;
-		scroll.style.height = `${Math.max(1, Math.floor(image.h * fit))}px`;
-		paint();
-		if (anchor && zoom > 1) move(zoomOffset(anchor, center(), fit * zoom));
-		else if (!old && saved) move(saved);
+		const next = canExpand && expanded ? tall : compact;
+		if (next !== fit) {
+			const old = fit;
+			const anchor = old && zoomAnchor(position(), center(), old * zoom);
+			fit = next;
+			scroll.style.height = `${Math.max(1, Math.floor(image.h * fit))}px`;
+			paint();
+			if (anchor && zoom > 1) move(zoomOffset(anchor, center(), fit * zoom));
+			else if (!old && saved) move(saved);
+		}
+		revealChart();
 	}
 
 	function setZoom(value, point = center(), anchor = zoomAnchor(position(), point, zoom)) {
@@ -99,11 +140,14 @@ export function enableMermaidZoom(scroll, img, image, toolbar, saved, onHeightCh
 	reset.onclick = () => setZoom(1);
 	expand.onclick = () => {
 		if (expand.hidden) return;
+		feed.dispatchEvent(new Event("programmatic-scroll"));
 		expanded = !expanded;
 		layout();
 		onHeightChange(expanded);
-		// The same button remains reachable after it moves down with the chart.
-		expand.scrollIntoView({ block: "nearest" });
+		revealUntil = performance.now() + REVEAL_SETTLE_MS;
+		revealChart();
+		// Recheck after focus-induced scroll and scroll anchoring have settled.
+		requestAnimationFrame(() => requestAnimationFrame(revealChart));
 	};
 
 	const point = ({ clientX, clientY }) => {
@@ -172,17 +216,22 @@ export function enableMermaidZoom(scroll, img, image, toolbar, saved, onHeightCh
 	if (!listening) {
 		listening = true;
 		// A viewport can get taller without resizing any currently fitted diagram.
-		window.addEventListener("resize", () => {
-			for (const viewport of viewports) {
-				if (viewport.isConnected) views.get(viewport)?.layout();
-			}
-		});
+		window.addEventListener("resize", layoutAll);
 	}
 	layout();
 	if (typeof ResizeObserver === "function") {
-		observer ??= new ResizeObserver((entries) => {
-			for (const { target } of entries) views.get(target)?.layout();
-		});
+		if (!observer) {
+			observer = new ResizeObserver((entries) => {
+				// Composer, keyboard, or status-panel changes can resize the chat
+				// without resizing the window or any previously fitted diagram.
+				if (entries.some(({ target }) => target === feed)) return layoutAll();
+				const layouts = new Set(entries.map(({ target }) => views.get(target)?.layout ?? optionLayouts.get(target)));
+				for (const update of layouts) update?.();
+			});
+			observer.observe(feed);
+		}
+		optionLayouts.set(options, layout);
 		observer.observe(scroll);
+		observer.observe(options);
 	}
 }
