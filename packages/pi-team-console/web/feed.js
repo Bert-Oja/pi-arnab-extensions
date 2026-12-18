@@ -5,7 +5,7 @@ import { toolChipText } from "./subagent-models.js";
 import { latestLabel, liveAction, needsMoreNewer, showLatest, wantsNewer } from "./history-window.js";
 import { esc, renderInline, renderMarkdown, stripTagLine, parseTags, fmtTime, dur } from "./render.js";
 import { imagePath } from "./paths.js";
-import { renderMermaid } from "./mermaid-diagrams.js";
+import { rememberMermaidViews, renderMermaid } from "./mermaid-diagrams.js";
 
 const $ = (id) => document.getElementById(id);
 const FOLD_OVER = 320; // fold bubbles taller than this ...
@@ -222,6 +222,7 @@ export function renderFeed(mode = "keep") {
 	// "reveal": a window around a jumped-to message; the caller scrolls to it.
 	if (mode === "replace") stick = !store.hasNewer;
 	if (mode === "reveal") stick = false;
+	rememberMermaidViews(feed);
 	feed.innerHTML = feedHtml();
 	renderMermaid(feed, () => {
 		applyFolding();

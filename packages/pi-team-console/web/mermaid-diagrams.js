@@ -1,4 +1,5 @@
 import DOMPurify from "./vendor/purify.js";
+import { enableMermaidZoom, mermaidViewState, resetMermaidZoomObservers } from "./mermaid-zoom.js";
 
 const MAX_SOURCE = 8_000;
 const MAX_SVG = 256_000;
@@ -6,6 +7,8 @@ const TIMEOUT_MS = 5_000;
 const CACHE_MAX = 24;
 const cache = new Map();
 const visible = new Set();
+const stateKeys = new WeakMap();
+const views = new Map();
 let worker, observer, active = false, resized;
 
 function fromWorker(source) {
@@ -66,6 +69,7 @@ function display(pre, diagram) {
 	const img = new Image(diagram.w, diagram.h);
 	img.alt = "Mermaid diagram. Source is below.";
 	img.decoding = "async";
+	img.draggable = false;
 	img.onerror = () => {
 		if (!figure.isConnected) return;
 		figure.replaceWith(pre);
@@ -77,10 +81,22 @@ function display(pre, diagram) {
 	const summary = document.createElement("summary");
 	summary.textContent = "Show source";
 	details.append(summary);
-	figure.append(scroll, details);
+	const toolbar = document.createElement("div");
+	toolbar.className = "mermaid-controls";
+	toolbar.setAttribute("role", "group");
+	toolbar.setAttribute("aria-label", "Diagram zoom");
+	const controls = document.createElement("div");
+	controls.className = "mermaid-options";
+	controls.append(toolbar, details);
+	figure.append(scroll, controls);
+	const key = stateKeys.get(pre);
+	stateKeys.set(figure, key);
+	const saved = views.get(key);
+	details.open = saved?.sourceOpen ?? false;
 	pre.replaceWith(figure);
 	details.append(pre);
 	pre.removeAttribute("data-mermaid-source");
+	enableMermaidZoom(scroll, img, diagram, toolbar, saved);
 }
 
 async function next() {
@@ -105,13 +121,35 @@ async function next() {
 	}
 }
 
+/** Chat rebuilds its DOM for new messages and marks; preserve each diagram's view. */
+export function rememberMermaidViews(feed) {
+	for (const figure of feed.querySelectorAll(".mermaid-diagram")) {
+		const key = stateKeys.get(figure);
+		if (!key) continue;
+		const state = mermaidViewState(figure.querySelector(".mermaid-scroll"));
+		if (!state) continue;
+		const sourceOpen = figure.querySelector("details").open;
+		views.delete(key);
+		if (state.zoom !== 1 || sourceOpen) views.set(key, { ...state, sourceOpen });
+		if (views.size > 48) views.delete(views.keys().next().value);
+	}
+}
+
 /** Re-observe after replacing the chat DOM. Offscreen and clipped blocks need no work. */
 export function renderMermaid(feed, onResize) {
 	observer?.disconnect();
+	resetMermaidZoomObservers();
 	visible.clear();
 	resized = onResize;
 	if (typeof IntersectionObserver !== "function" || typeof Worker !== "function") return;
+	const ordinals = new Map();
 	for (const pre of feed.querySelectorAll("pre[data-mermaid-source]")) {
+		const message = pre.closest("[data-mid]")?.dataset.mid;
+		if (message) {
+			const n = ordinals.get(message) ?? 0;
+			ordinals.set(message, n + 1);
+			stateKeys.set(pre, `${message}:${n}`);
+		}
 		const source = pre.textContent;
 		if (!source || source.length > MAX_SOURCE) {
 			display(pre, null);
