@@ -4,18 +4,14 @@ const views = new WeakMap();
 const viewports = new Set();
 const optionLayouts = new WeakMap();
 const GUTTER = 6;
-const REVEAL_SETTLE_MS = 400; // The mobile reading header can animate after a click or keypress.
 let feed, observer;
 let listening = false;
 
-export const fitScale = (image, width, height) => Math.min(1, width / image.w, height / image.h);
+export const fitScale = (image, width, height, upscale = false) => Math.min(upscale ? Infinity : 1, width / image.w, height / image.h);
 export const clampZoom = (zoom) => Math.max(1, Math.min(MAX_ZOOM, zoom));
 
-export function diagramFits(image, width, viewportHeight, availableHeight) {
-	const compact = fitScale(image, width, Math.min(0.55 * viewportHeight, 480, availableHeight));
-	const tall = fitScale(image, width, availableHeight);
-	const canExpand = Math.floor(image.h * tall) > Math.floor(image.h * compact);
-	return { compact, tall, canExpand };
+export function compactHeight(viewportHeight, availableHeight) {
+	return Math.min(0.55 * viewportHeight, 480, availableHeight);
 }
 
 export function zoomAnchor(scroll, point, zoom) {
@@ -43,14 +39,9 @@ export function mermaidViewState(scroll) {
 	return views.get(scroll)?.snapshot();
 }
 
-/** Hold the viewport at Fit size; zooming changes its contents, not the chat layout. */
-export function enableMermaidZoom(scroll, img, image, toolbar, summary, saved, onHeightChange) {
+export function enableMermaidZoom(scroll, img, image, toolbar, { measure, maximized = false, saved }) {
 	let zoom = saved?.zoom ?? 1;
-	let expanded = saved?.expanded ?? false;
-	const options = toolbar.parentElement;
-	const controlsBottom = () => Math.max(toolbar.getBoundingClientRect().bottom, summary.getBoundingClientRect().bottom);
 	let fit = 0;
-	let revealUntil = 0;
 	let drag, touch;
 	const button = (label, title) => {
 		const el = document.createElement("button");
@@ -64,12 +55,23 @@ export function enableMermaidZoom(scroll, img, image, toolbar, summary, saved, o
 	const out = button("−", "Zoom out");
 	const plus = button("+", "Zoom in");
 	const reset = button("Fit", "Fit diagram");
-	const expand = button("Expand height", "Expand height");
-	expand.hidden = true;
 	const position = () => ({ x: scroll.scrollLeft, y: scroll.scrollTop });
 	const center = () => ({ x: scroll.clientWidth / 2, y: scroll.clientHeight / 2 });
 	const move = ({ x, y }) => { scroll.scrollLeft = x; scroll.scrollTop = y; };
-	const snapshot = () => ({ zoom, expanded, ...position() });
+	const snapshot = () => ({ zoom, ...position() });
+	const origin = () => {
+		if (!maximized) return { x: 0, y: 0 };
+		const box = scroll.getBoundingClientRect(), content = img.getBoundingClientRect();
+		return { x: content.left - box.left + scroll.scrollLeft, y: content.top - box.top + scroll.scrollTop };
+	};
+	const anchorAt = (point, scale) => {
+		const { x, y } = origin();
+		return zoomAnchor({ x: scroll.scrollLeft - x, y: scroll.scrollTop - y }, point, scale);
+	};
+	const moveTo = (anchor, point, scale) => {
+		const offset = zoomOffset(anchor, point, scale), { x, y } = origin();
+		move({ x: offset.x + x, y: offset.y + y });
+	};
 
 	function paint() {
 		img.style.width = `${Math.max(1, Math.floor(image.w * fit * zoom))}px`;
@@ -82,73 +84,31 @@ export function enableMermaidZoom(scroll, img, image, toolbar, summary, saved, o
 		reset.setAttribute("aria-disabled", String(zoom === 1));
 	}
 
-	function revealChart() {
-		if (!scroll.isConnected || performance.now() > revealUntil) return;
-		// Bring the whole chart and its controls into the pane, rather than
-		// aligning to just the button and risking a clipped top edge.
-		const top = feed.getBoundingClientRect().top + feed.clientTop;
-		const above = scroll.getBoundingClientRect().top - top - GUTTER;
-		const below = controlsBottom() - (top + feed.clientHeight - GUTTER);
-		const delta = above < 0 ? Math.floor(above) : below > 0 ? Math.ceil(below) : 0;
-		if (delta) {
-			feed.dispatchEvent(new Event("programmatic-scroll"));
-			feed.scrollTop += delta;
-		}
-	}
-
 	function layout() {
-		const width = scroll.getBoundingClientRect().width;
-		if (!(width > 0) || !feed.clientHeight) return;
-		const label = expanded ? "Collapse height" : "Expand height";
-		if (expand.textContent !== label) {
-			expand.textContent = label;
-			expand.title = label;
-			expand.setAttribute("aria-label", label);
-		}
-		// Include the button when measuring, so wrapping at a narrow width can't
-		// make the expand option repeatedly appear and disappear. Count the source
-		// toggle, not the code underneath it when it is open.
-		expand.hidden = false;
-		const overhead = controlsBottom() - scroll.getBoundingClientRect().bottom;
-		const available = Math.max(1, feed.clientHeight - Math.ceil(overhead) - 2 * GUTTER);
-		const { compact, tall, canExpand } = diagramFits(image, width, window.innerHeight, available);
-		// Keep Collapse available (and focused) if the pane momentarily shrinks so
-		// much that the expanded and compact sizes are the same.
-		expand.hidden = !canExpand && !expanded;
-		expand.setAttribute("aria-expanded", String(expanded));
-		const next = canExpand && expanded ? tall : compact;
-		if (next !== fit) {
-			const old = fit;
-			const anchor = old && zoomAnchor(position(), center(), old * zoom);
-			fit = next;
-			scroll.style.height = `${Math.max(1, Math.floor(image.h * fit))}px`;
-			paint();
-			if (anchor && zoom > 1) move(zoomOffset(anchor, center(), fit * zoom));
-			else if (!old && saved) move(saved);
-		}
-		revealChart();
+		const { width, height } = measure();
+		if (!(width > 0 && height > 0)) return;
+		const next = fitScale(image, width, height, maximized);
+		if (next === fit) return;
+		const old = fit;
+		const anchor = old && anchorAt(center(), old * zoom);
+		fit = next;
+		// Inline zoom changes only the contents. The modal has a CSS-sized viewport.
+		if (!maximized) scroll.style.height = `${Math.max(1, Math.floor(image.h * fit))}px`;
+		paint();
+		if (anchor && zoom > 1) moveTo(anchor, center(), fit * zoom);
+		else if (!old && saved) move(saved);
 	}
 
-	function setZoom(value, point = center(), anchor = zoomAnchor(position(), point, zoom)) {
+	function setZoom(value, point = center(), anchor = anchorAt(point, zoom)) {
 		zoom = clampZoom(value);
 		paint();
-		move(zoom === 1 ? { x: 0, y: 0 } : zoomOffset(anchor, point, zoom));
+		if (zoom === 1) move({ x: 0, y: 0 });
+		else moveTo(anchor, point, zoom);
 	}
 
 	out.onclick = () => setZoom(zoom / STEP);
 	plus.onclick = () => setZoom(zoom * STEP);
 	reset.onclick = () => setZoom(1);
-	expand.onclick = () => {
-		if (expand.hidden) return;
-		feed.dispatchEvent(new Event("programmatic-scroll"));
-		expanded = !expanded;
-		layout();
-		onHeightChange(expanded);
-		revealUntil = performance.now() + REVEAL_SETTLE_MS;
-		revealChart();
-		// Recheck after focus-induced scroll and scroll anchoring have settled.
-		requestAnimationFrame(() => requestAnimationFrame(revealChart));
-	};
 
 	const point = ({ clientX, clientY }) => {
 		const box = scroll.getBoundingClientRect();
@@ -169,7 +129,7 @@ export function enableMermaidZoom(scroll, img, image, toolbar, summary, saved, o
 		const [a, b] = contacts(event);
 		if (b) {
 			event.preventDefault();
-			touch = { distance: distance(a, b), zoom, anchor: zoomAnchor(position(), midpoint(a, b), zoom) };
+			touch = { distance: distance(a, b), zoom, anchor: anchorAt(midpoint(a, b), zoom) };
 		} else if (a && zoom > 1) {
 			event.preventDefault();
 			touch = dragFrom(a);
@@ -211,14 +171,28 @@ export function enableMermaidZoom(scroll, img, image, toolbar, summary, saved, o
 		scroll.classList.remove("dragging");
 	});
 
-	views.set(scroll, { snapshot, layout });
+	layout();
+	return { snapshot, layout };
+}
+
+export function enableInlineMermaidZoom(scroll, img, image, toolbar, summary, saved) {
+	const options = toolbar.parentElement;
+	const controlsBottom = () => Math.max(toolbar.getBoundingClientRect().bottom, summary.getBoundingClientRect().bottom);
+	const state = enableMermaidZoom(scroll, img, image, toolbar, {
+		saved,
+		measure: () => {
+			const box = scroll.getBoundingClientRect();
+			const overhead = Math.ceil(controlsBottom() - options.getBoundingClientRect().top);
+			return { width: box.width, height: compactHeight(window.innerHeight, Math.max(1, feed.clientHeight - overhead - 2 * GUTTER)) };
+		},
+	});
+	views.set(scroll, state);
 	viewports.add(scroll);
 	if (!listening) {
 		listening = true;
 		// A viewport can get taller without resizing any currently fitted diagram.
 		window.addEventListener("resize", layoutAll);
 	}
-	layout();
 	if (typeof ResizeObserver === "function") {
 		if (!observer) {
 			observer = new ResizeObserver((entries) => {
@@ -230,7 +204,7 @@ export function enableMermaidZoom(scroll, img, image, toolbar, summary, saved, o
 			});
 			observer.observe(feed);
 		}
-		optionLayouts.set(options, layout);
+		optionLayouts.set(options, state.layout);
 		observer.observe(scroll);
 		observer.observe(options);
 	}

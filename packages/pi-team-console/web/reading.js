@@ -30,8 +30,8 @@ export function initReading() {
 		lastInput = performance.now();
 	};
 	for (const type of ["touchstart", "touchmove", "touchend", "wheel", "pointerdown", "keydown"]) feed.addEventListener(type, touched, { passive: true });
-	// Expanding a Mermaid chart can reposition the feed after its button gets
-	// a click or keypress. That reposition shouldn't toggle the reading bars.
+	// Returning from a maximized chart can reposition the feed. That is not
+	// a user scroll and should not toggle the reading bars.
 	feed.addEventListener("programmatic-scroll", () => { lastInput = -Infinity; down = up = 0; });
 
 	const set = (folded) => {

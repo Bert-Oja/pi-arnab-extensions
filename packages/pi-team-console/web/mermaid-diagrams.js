@@ -1,5 +1,5 @@
 import DOMPurify from "./vendor/purify.js";
-import { enableMermaidZoom, mermaidViewState, resetMermaidZoomObservers } from "./mermaid-zoom.js";
+import { enableInlineMermaidZoom, enableMermaidZoom, mermaidViewState, resetMermaidZoomObservers } from "./mermaid-zoom.js";
 
 const MAX_SOURCE = 8_000;
 const MAX_SVG = 256_000;
@@ -9,7 +9,7 @@ const cache = new Map();
 const visible = new Set();
 const stateKeys = new WeakMap();
 const views = new Map();
-let worker, observer, active = false, resized;
+let worker, observer, active = false, resized, dialog;
 
 function fromWorker(source) {
 	return new Promise((resolve) => {
@@ -54,6 +54,89 @@ function image(svg) {
 	return { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serialized)}`, w, h };
 }
 
+function diagramViewport(diagram, alt) {
+	const scroll = document.createElement("div");
+	scroll.className = "mermaid-scroll";
+	scroll.tabIndex = 0;
+	scroll.setAttribute("role", "region");
+	scroll.setAttribute("aria-label", "Mermaid diagram");
+	const img = new Image(diagram.w, diagram.h);
+	img.alt = alt;
+	img.decoding = "async";
+	img.draggable = false;
+	scroll.append(img);
+	return { scroll, img };
+}
+
+function zoomToolbar() {
+	const toolbar = document.createElement("div");
+	toolbar.className = "mermaid-controls";
+	toolbar.setAttribute("role", "group");
+	toolbar.setAttribute("aria-label", "Diagram controls");
+	return toolbar;
+}
+
+function maximizeDiagram(diagram, trigger, key) {
+	if (dialog) return;
+	const feed = trigger.closest(".feed");
+	const triggerOffset = trigger.getBoundingClientRect().top - feed.getBoundingClientRect().top;
+	const panel = document.createElement("dialog");
+	if (typeof panel.showModal !== "function") return;
+	dialog = panel;
+	panel.className = "mermaid-dialog";
+	panel.setAttribute("aria-label", "Maximized Mermaid diagram");
+	const header = document.createElement("div");
+	header.className = "mermaid-dialog-header";
+	const title = document.createElement("h2");
+	title.textContent = "Mermaid diagram";
+	const toolbar = zoomToolbar();
+	const close = document.createElement("button");
+	close.type = "button";
+	close.textContent = "Close";
+	close.autofocus = true;
+	close.onclick = () => panel.close();
+	header.append(title, toolbar, close);
+	const { scroll, img } = diagramViewport(diagram, "Mermaid diagram");
+	img.onerror = () => panel.close();
+	panel.append(header, scroll);
+	// Keep chat shortcuts and reading-mode gestures out of the dialog. Native
+	// dialog behavior still handles Escape, modal focus, and inert background.
+	panel.addEventListener("keydown", (event) => event.stopPropagation());
+	panel.addEventListener("close", () => {
+		resize?.disconnect();
+		window.removeEventListener("resize", layout);
+		panel.remove();
+		dialog = undefined;
+		// Incoming replies can rebuild the feed while the dialog is open.
+		const replacement = !trigger.isConnected && key
+			? [...feed.querySelectorAll(".mermaid-diagram")].find((figure) => stateKeys.get(figure) === key)?.querySelector(".mermaid-maximize")
+			: null;
+		const target = trigger.isConnected ? trigger : replacement;
+		if (!target) return;
+		feed.dispatchEvent(new Event("programmatic-scroll"));
+		const restore = () => {
+			if (!target.isConnected || !target.getClientRects().length) return;
+			feed.scrollTop += target.getBoundingClientRect().top - feed.getBoundingClientRect().top - triggerOffset;
+		};
+		restore();
+		target.focus({ preventScroll: true });
+		// Let the inline charts refit after the feed scrollbar is restored.
+		requestAnimationFrame(() => {
+			if (!dialog && document.activeElement === target) restore();
+		});
+	}, { once: true });
+	document.body.append(panel);
+	panel.showModal();
+	const { layout } = enableMermaidZoom(scroll, img, diagram, toolbar, {
+		maximized: true,
+		measure: () => ({ width: scroll.offsetWidth, height: scroll.offsetHeight }),
+	});
+	const resize = typeof ResizeObserver === "function" ? new ResizeObserver(layout) : null;
+	resize?.observe(scroll);
+	window.addEventListener("resize", layout);
+	img.src = diagram.src;
+}
+
 function display(pre, diagram) {
 	if (!diagram) {
 		pre.title = "Diagram unavailable; showing Mermaid source";
@@ -61,34 +144,23 @@ function display(pre, diagram) {
 	}
 	const figure = document.createElement("div");
 	figure.className = "mermaid-diagram";
-	const scroll = document.createElement("div");
-	scroll.className = "mermaid-scroll";
-	scroll.tabIndex = 0;
-	scroll.setAttribute("role", "region");
-	scroll.setAttribute("aria-label", "Mermaid diagram");
-	const img = new Image(diagram.w, diagram.h);
-	img.alt = "Mermaid diagram. Source is below.";
-	img.decoding = "async";
-	img.draggable = false;
+	const { scroll, img } = diagramViewport(diagram, "Mermaid diagram. Source is available in the diagram controls.");
 	img.onerror = () => {
 		if (!figure.isConnected) return;
 		figure.replaceWith(pre);
 		resized?.();
 	};
 	img.src = diagram.src;
-	scroll.append(img);
 	const details = document.createElement("details");
 	const summary = document.createElement("summary");
 	summary.textContent = "Show source";
 	details.append(summary);
-	const toolbar = document.createElement("div");
-	toolbar.className = "mermaid-controls";
-	toolbar.setAttribute("role", "group");
-	toolbar.setAttribute("aria-label", "Diagram zoom");
+	const toolbar = zoomToolbar();
 	const controls = document.createElement("div");
 	controls.className = "mermaid-options";
 	controls.append(toolbar, details);
-	figure.append(scroll, controls);
+	// Lead with the controls so Maximize stays reachable above a folded chart.
+	figure.append(controls, scroll);
 	const key = stateKeys.get(pre);
 	stateKeys.set(figure, key);
 	const saved = views.get(key);
@@ -96,7 +168,14 @@ function display(pre, diagram) {
 	pre.replaceWith(figure);
 	details.append(pre);
 	pre.removeAttribute("data-mermaid-source");
-	enableMermaidZoom(scroll, img, diagram, toolbar, summary, saved, (expanded) => resized?.(scroll, expanded));
+	enableInlineMermaidZoom(scroll, img, diagram, toolbar, summary, saved);
+	const maximize = document.createElement("button");
+	maximize.type = "button";
+	maximize.className = "mermaid-maximize";
+	maximize.textContent = "Maximize";
+	maximize.setAttribute("aria-haspopup", "dialog");
+	maximize.onclick = () => maximizeDiagram(diagram, maximize, key);
+	toolbar.append(maximize);
 }
 
 async function next() {
@@ -130,7 +209,7 @@ export function rememberMermaidViews(feed) {
 		if (!state) continue;
 		const sourceOpen = figure.querySelector("details").open;
 		views.delete(key);
-		if (state.zoom !== 1 || state.expanded || sourceOpen) views.set(key, { ...state, sourceOpen });
+		if (state.zoom !== 1 || sourceOpen) views.set(key, { ...state, sourceOpen });
 		if (views.size > 48) views.delete(views.keys().next().value);
 	}
 }
