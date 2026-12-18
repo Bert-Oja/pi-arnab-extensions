@@ -385,7 +385,8 @@ body.show-terminal .toast { pointer-events:none; }
 .mermaid-dialog[open] { position:fixed; inset:0; margin:auto; width:calc(100% - 32px); height:calc(var(--app-h, 100dvh) - 32px); max-width:none; max-height:none; padding:0 8px; display:grid; grid-template-rows:auto minmax(0,1fr) auto; overflow:hidden; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; }
 .mermaid-dialog::backdrop { background:rgba(0,0,0,.75); }
 .mermaid-dialog-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; column-gap:6px; padding:6px 8px; }
-.mermaid-dialog-header h2 { font-size:12px; font-weight:500; color:var(--muted); margin:0 0 0 auto; }
+.mermaid-dialog-header h2 { font-size:12px; font-weight:500; color:var(--muted); margin:0; }
+.mermaid-dialog-header button { margin-left:auto; }
 .mermaid-dialog .mermaid-scroll { display:flex; flex-direction:column; min-width:0; min-height:0; border-radius:10px; overscroll-behavior:contain; touch-action:none; }
 .mermaid-dialog .mermaid-scroll img { flex:none; margin:auto; }
 .mermaid-dialog-footer { display:flex; justify-content:center; padding:10px 0 max(12px, env(safe-area-inset-bottom)); }

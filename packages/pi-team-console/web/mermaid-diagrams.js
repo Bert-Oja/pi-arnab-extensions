@@ -95,7 +95,7 @@ function openDiagram(diagram, trigger, key) {
 	close.append(mermaidControlIcon("m10 4-4 4 4 4"), "Back to chat");
 	close.autofocus = true;
 	close.onclick = () => panel.close();
-	header.append(close, title);
+	header.append(title, close);
 	const footer = document.createElement("div");
 	footer.className = "mermaid-dialog-footer";
 	footer.append(toolbar);
