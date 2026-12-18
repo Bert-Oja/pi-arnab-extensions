@@ -805,7 +805,7 @@ test("the context figure is cleared when Pi reports it unknown after compaction,
 		assert.equal(agentOf(cleared)?.contextWindow, 1000, "the window stays known, so the popover can say 'unknown of N'");
 
 		ctx.getContextUsage = () => ({ tokens: 40, contextWindow: 1000, percent: 4 });
-		await fake.fire("agent_end", {}, ctx);
+		await fake.fire("agent_settled", {}, ctx);
 		const back = await browser.waitFor(known(4));
 		assert.equal(agentOf(back)?.contextTokens, 40);
 	});
@@ -982,6 +982,66 @@ test("the task list is read from the plugin's session file when a task tool ends
 
 		// Other tools do not trigger a re-read.
 		await fake.fire("tool_execution_end", { toolName: "bash" }, ctx);
+	});
+});
+
+test("the worklist supersedes the legacy file, refreshes only its session on change, and resyncs on reconnect", async () => {
+	await withExtension(async ({ fx, browser, fake, ctx, cwd }) => {
+		const file = join(cwd, ".pi", "tasks", `tasks-${KEY}.json`);
+		await mkdir(join(cwd, ".pi", "tasks"), { recursive: true });
+		await writeFile(file, JSON.stringify({ tasks: [{ id: "1", subject: "legacy task", status: "completed" }] }));
+		await fake.fire("tool_execution_end", { toolName: "TaskUpdate" }, ctx);
+		await browser.waitFor((m) => agentsMsg(m) && agentOf(m)?.tasksDone === 1, "legacy file displayed");
+
+		let snapshot: unknown = { open: 0, items: [] };
+		const requested: string[] = [];
+		fake.events.on("pi-worklist:request:v1", ({ sessionId, respond }) => {
+			requested.push(sessionId);
+			if (sessionId === KEY && snapshot !== undefined) respond(snapshot);
+		});
+		fake.events.emit("pi-worklist:changed:v1", { sessionId: KEY2 });
+		assert.deepEqual(requested, [], "a change for another session is ignored");
+		const empty = browser.next((m) => agentsMsg(m) && agentOf(m)?.tasksDone === 0 && agentOf(m)?.connected === true);
+		fake.events.emit("pi-worklist:changed:v1", { sessionId: KEY });
+		assert.deepEqual(requested, [KEY], "the bridge requests only its own session's list");
+		const cleared = await empty;
+		assert.ok(agentsMsg(cleared));
+		assert.equal(agentOf(cleared)?.tasks, 0);
+		assert.equal(agentOf(cleared)?.taskItems, undefined, "an empty worklist clears legacy rows");
+
+		// Even temporary silence must not bring back the legacy task file once the worklist answered.
+		snapshot = undefined;
+		await writeFile(file, JSON.stringify({ tasks: [{ id: "1", subject: "new content in legacy file", status: "completed" }] }));
+		fake.events.emit("pi-worklist:changed:v1", { sessionId: KEY });
+		fake.pi.setThinkingLevel("high");
+		const checkpoint = browser.next((m) => agentsMsg(m) && agentOf(m)?.thinking === "high");
+		await fake.fire("thinking_level_select", {}, ctx);
+		const stillEmpty = await checkpoint;
+		assert.ok(agentsMsg(stillEmpty));
+		assert.equal(agentOf(stillEmpty)?.tasksDone, 0);
+
+		const task = { id: "345", subject: "Review patch", state: "in_progress", blockedBy: ["99"] };
+		snapshot = { open: 1, items: [task] };
+		const updated = browser.next((m) => agentsMsg(m) && agentOf(m)?.tasks === 1, "idle worklist change");
+		fake.events.emit("pi-worklist:changed:v1", { sessionId: KEY });
+		const open = await updated;
+		assert.ok(agentsMsg(open));
+		assert.deepEqual(agentOf(open)?.taskItems, [task]);
+
+		// No notification for this change: even the new hub's first connected snapshot must be fresh.
+		snapshot = { open: 0, items: [] };
+		const restarted = await fx.restart();
+		try {
+			const nextBrowser = await openBrowser(restarted, (await login(restarted)).cookie!);
+			try {
+				const connected = await nextBrowser.waitFor((m): m is Extract<HubToBrowser, { type: "agents" }> => agentsMsg(m) && agentOf(m)?.connected === true);
+				assert.deepEqual([agentOf(connected)?.tasks, agentOf(connected)?.tasksDone, agentOf(connected)?.taskItems], [0, 0, undefined]);
+			} finally {
+				nextBrowser.close();
+			}
+		} finally {
+			await restarted.cleanup();
+		}
 	});
 });
 

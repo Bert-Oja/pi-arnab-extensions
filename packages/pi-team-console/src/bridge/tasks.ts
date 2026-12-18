@@ -5,12 +5,6 @@ import { isAbsolute, join, resolve } from "node:path";
 import { TASK_ITEMS_MAX } from "../protocol.ts";
 import type { TaskItem, TaskState } from "../protocol.ts";
 
-/**
- * The agent's task list comes from the @tintinweb/pi-tasks plugin, which has no event or API for it but writes
- * each session's tasks to a JSON file, atomically (write, then rename), so a read never sees half a file.
- * Only the default layouts are followed: the session file in the workspace, the one under the agent directory,
- * and the PI_TASKS override. The project-wide and in-memory scopes are not shown.
- */
 export interface TaskSummary {
 	open: number;
 	done: number;
@@ -19,8 +13,27 @@ export interface TaskSummary {
 
 const MAX_FILE_BYTES = 2_000_000;
 const STATES: readonly string[] = ["pending", "in_progress", "completed"];
+const isDecimalId = (value: unknown): value is string => typeof value === "string" && /^[0-9]+$/.test(value);
+const clip = (value: unknown, n: number): string => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, n) : "");
 
-/** Where this session's task file may be, most likely first. */
+/** Maps the worklist's personal open-task snapshot to the existing Console status. */
+export function summariseWorklist(data: unknown): TaskSummary | undefined {
+	if (!data || typeof data !== "object") return undefined;
+	const { open, items: rows } = data as { open?: unknown; items?: unknown };
+	if (typeof open !== "number" || !Number.isSafeInteger(open) || open < 0 || !Array.isArray(rows)) return undefined;
+	const items: TaskItem[] = [];
+	for (const row of rows) {
+		if (items.length >= Math.min(open, TASK_ITEMS_MAX)) break;
+		const { id, subject, state, blockedBy } = (row ?? {}) as Partial<Record<keyof TaskItem, unknown>>;
+		if (!isDecimalId(id) || (state !== "pending" && state !== "in_progress")) continue;
+		// The worklist supplies unresolved blockers, which may belong to another assignee or fall outside these rows.
+		const blockers = Array.isArray(blockedBy) ? blockedBy.filter(isDecimalId) : [];
+		items.push({ id, subject: clip(subject, 120) || "(untitled task)", state, ...(blockers.length ? { blockedBy: blockers } : {}) });
+	}
+	return { open, done: 0, items };
+}
+
+/** Where pi-tasks writes this session's JSON file, most likely first. Project-wide and in-memory scopes are not shown. */
 export function taskFileCandidates(cwd: string, sessionId: string, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string[] {
 	const override = env.PI_TASKS;
 	if (override === "off") return [];
@@ -46,7 +59,6 @@ export function summariseTasks(data: unknown, max: number = TASK_ITEMS_MAX): Tas
 	const openIds = new Set(tasks.filter((t) => t.status !== "completed").map((t) => t.id as string));
 	const rank: Record<string, number> = { in_progress: 0, pending: 1, completed: 2 };
 	const sorted = [...tasks].sort((a, b) => rank[a.status as string]! - rank[b.status as string]! || (a.status === "completed" ? idOrder(b.id as string, a.id as string) : idOrder(a.id as string, b.id as string)));
-	const clip = (value: unknown, n: number): string => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, n) : "");
 	const items = sorted.slice(0, max).map((t): TaskItem => {
 		const blockedBy = Array.isArray(t.blockedBy) ? t.blockedBy.filter((id): id is string => typeof id === "string" && openIds.has(id)) : [];
 		const owner = clip(t.owner, 60);

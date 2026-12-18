@@ -10,6 +10,7 @@ import { sendNativeNotification } from "pi-durable-inbox";
 import { TEAM_COMMANDS } from "./commands.ts";
 import { agentsInTeams, resolveAudience } from "./audience.ts";
 import { readConsoleAliases } from "./console-alias.ts";
+import { IDENTITY_CHANGED_EVENT, RESOLVE_IDENTITY_EVENT, resolveIdentities, type ResolveIdentityRequest } from "./identity-events.ts";
 import { InboxDelivery, resolveTeamSender } from "./inbox-delivery.ts";
 import { isTeamMessageId, parseInlineMessageId, teamSenderLabel } from "./message-format.ts";
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, MAX_SEARCH_PATTERN, searchAgents } from "./search.ts";
@@ -109,8 +110,38 @@ export default function teamExtension(pi: ExtensionAPI) {
 	const nameOwner = {};
 	let selfAgentId: string | undefined;
 	let selfInstanceId: string | undefined;
+	let selfName: string | undefined;
 	let inboxDelivery: InboxDelivery | undefined;
 	let modelWrites = Promise.resolve();
+	let identitySession: { sessionId: string; failure?: { error: unknown } } | undefined;
+
+	function setSelfName(name: string | undefined): boolean {
+		const changed = selfName !== name;
+		selfName = name;
+		claimName(nameOwner, name);
+		return changed;
+	}
+
+	function publishIdentityChange() {
+		if (!identitySession) return;
+		const { sessionId } = identitySession;
+		// Invalidate older lookups before a listener reconciles the new identity.
+		identitySession = { sessionId };
+		pi.events?.emit(IDENTITY_CHANGED_EVENT, { sessionId });
+	}
+
+	pi.events?.on(RESOLVE_IDENTITY_EVENT, (data) => {
+		const request = data as ResolveIdentityRequest | undefined;
+		const current = identitySession;
+		if (!current || current.sessionId !== request?.sessionId || typeof request.respond !== "function") return;
+		const binding = selfAgentId && selfInstanceId ? { agentId: selfAgentId, instanceId: selfInstanceId } : undefined;
+		// Hand the caller its promise before emit() returns; I/O runs asynchronously.
+		request.respond(current.failure ? Promise.reject(current.failure.error) :
+			resolveIdentities(store, request, binding).then((result) => {
+				if (current !== identitySession) throw new Error("Team identity changed during lookup");
+				return result;
+			}));
+	});
 
 	function publishModel(agentId: string, instanceId: string, model: string | undefined): Promise<void> {
 		// Preserve selection order and ensure a delayed update cannot undo clearing on reload.
@@ -172,9 +203,10 @@ export default function teamExtension(pi: ExtensionAPI) {
 			const registration = await store.register(input, selfAgentId);
 			selfAgentId = registration.agent_id;
 			selfInstanceId = registration.instance_id;
-			claimName(nameOwner, registration.name);
+			setSelfName(registration.name);
 			pi.appendEntry(REGISTRATION_ENTRY, { agent_id: registration.agent_id });
 			await startInboxDelivery(ctx);
+			publishIdentityChange();
 			return registration;
 		} finally {
 			release();
@@ -242,22 +274,23 @@ export default function teamExtension(pi: ExtensionAPI) {
 		};
 	}
 
-	pi.on("session_start", async (_event, ctx) => {
+	async function restoreCurrent(ctx: ExtensionContext, isReload: boolean): Promise<void> {
 		await inboxDelivery?.stop();
 		inboxDelivery = undefined;
 		selfAgentId = undefined;
 		selfInstanceId = undefined;
 		// A new session in this process (/new, /resume) must not keep the previous one's name. The old
 		// instance gave it up when it shut down; a registered session in this process keeps its own.
+		setSelfName(undefined);
 		clearUnownedName();
 		const bridge = takeTeamReloadBridge();
 		const nextSessionId = ctx.sessionManager.getSessionId();
-		if (_event?.reason === "reload" && bridge?.sessionId === nextSessionId && bridge.root === ctx.cwd) {
+		if (isReload && bridge?.sessionId === nextSessionId && bridge.root === ctx.cwd) {
 			selfAgentId = bridge.agentId;
 			selfInstanceId = bridge.instanceId;
 			// Read from the registry, not carried over the reload: the handoff written by an older version of
 			// this extension (the one being reloaded away from) has no name in it.
-			claimName(nameOwner, await store.getAgent(bridge.agentId).then((agent) => agent.name, () => undefined));
+			setSelfName(await store.getAgent(bridge.agentId).then((agent) => agent.name, () => undefined));
 			await startInboxDelivery(ctx, bridge.delivered);
 			await publishModel(bridge.agentId, bridge.instanceId, modelReference(ctx.model));
 			return;
@@ -284,14 +317,30 @@ export default function teamExtension(pi: ExtensionAPI) {
 			const restored = await store.register(registrationInput(ctx, current.duties, current.name), restoredId);
 			selfAgentId = restored.agent_id;
 			selfInstanceId = restored.instance_id;
-			claimName(nameOwner, restored.name);
+			setSelfName(restored.name);
 			await startInboxDelivery(ctx);
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
+	}
+
+	pi.on("session_start", async (event, ctx) => {
+		const sessionId = ctx.sessionManager.getSessionId();
+		identitySession = undefined;
+		try {
+			await restoreCurrent(ctx, event?.reason === "reload");
+		} catch (error) {
+			identitySession = { sessionId, failure: { error } };
+			throw error;
+		}
+		identitySession = { sessionId };
+		// Another extension may have attempted reconciliation before this session finished starting.
+		publishIdentityChange();
 	});
 
 	pi.on("session_shutdown", async (event, ctx) => {
+		// Shutdown does not demote a live session to a solo one; it stops answering for that session.
+		identitySession = undefined;
 		if (event?.reason === "reload" && selfAgentId && selfInstanceId) {
 			await inboxDelivery?.stop({ preserveDelivered: true });
 			storeTeamReloadBridge({
@@ -305,7 +354,7 @@ export default function teamExtension(pi: ExtensionAPI) {
 			inboxDelivery = undefined;
 			selfAgentId = undefined;
 			selfInstanceId = undefined;
-			releaseName(nameOwner);
+			setSelfName(undefined);
 			await clearedModel;
 			return;
 		}
@@ -314,7 +363,7 @@ export default function teamExtension(pi: ExtensionAPI) {
 		if (selfAgentId && selfInstanceId) await store.deactivate(selfAgentId, selfInstanceId);
 		selfAgentId = undefined;
 		selfInstanceId = undefined;
-		releaseName(nameOwner);
+		setSelfName(undefined);
 	});
 
 	pi.on("model_select", async (event) => {
@@ -434,7 +483,8 @@ export default function teamExtension(pi: ExtensionAPI) {
 			})),
 		}),
 		async execute(_toolCallId, params) {
-			claimName(nameOwner, (await store.updateAgent(requireSelf(), params)).name);
+			const updated = await store.updateAgent(requireSelf(), params);
+			if (setSelfName(updated.name)) publishIdentityChange();
 			return {
 				content: [{ type: "text" as const, text: "Team registration updated." }],
 				details: { updated: true },
@@ -541,8 +591,9 @@ export default function teamExtension(pi: ExtensionAPI) {
 				inboxDelivery = undefined;
 				selfAgentId = undefined;
 				selfInstanceId = undefined;
-				releaseName(nameOwner);
+				setSelfName(undefined);
 				pi.appendEntry(REGISTRATION_ENTRY, { agent_id: null });
+				publishIdentityChange();
 			}
 			return {
 				content: [{ type: "text" as const, text: "Team member deleted. Inbox preserved." }],

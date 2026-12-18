@@ -119,17 +119,17 @@ Team tags, access rules, pins, and mutes are not changed by the editor.
   model, the status bar shows `…` after the models it knows. Inline labels stay
   in chat history after the subagent finishes.
 - **Tasks**: a ☑️ pill ("N open tasks") and a sidebar chip count the agent's
-  open tasks (pending or in progress). Tapping the pill lists them: in progress
-  first, then pending (with `› blocked by #N` for open blockers and the owner),
-  then the latest completed ones struck through, up to 20, using the same glyphs
-  as the `pi-tasks` terminal widget. Tasks come from the
-  [`@tintinweb/pi-tasks`](https://www.npmjs.com/package/@tintinweb/pi-tasks)
-  plugin, which has no event for them, so the bridge reads the session file it
+  open tasks (pending or in progress). Tap the pill for up to 20 tasks, with work
+  in progress first and `› blocked by #N` for unresolved dependencies.
+  [pi-worklist](../../pi-worklist/README.md) shows only open tasks assigned to
+  this agent and updates the list even when another agent makes the change.
+  The alternative [`@tintinweb/pi-tasks`](https://www.npmjs.com/package/@tintinweb/pi-tasks)
+  plugin also shows recent completions struck through. The bridge reads the session file it
   writes (`<cwd>/.pi/tasks/tasks-<session>.json`, or the one under
   `~/.pi/agent/tasks/sessions/`, or the `PI_TASKS` override) when a `Task*` tool
   ends, when a run starts or settles, and a second after a subagent ends. The
-  project-wide (`tasks.json`) and in-memory scopes are not shown. Without the
-  plugin nothing appears.
+  project-wide (`tasks.json`) and in-memory scopes are not shown. Without either
+  provider nothing appears.
 
 ### Read and navigate chat
 

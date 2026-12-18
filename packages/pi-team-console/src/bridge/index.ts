@@ -17,7 +17,7 @@ import { MAX_IMAGE_BYTES, sniffImage } from "../image.ts";
 import { STATUS_ITEMS_MAX } from "../protocol.ts";
 import { MAX_MODEL_OPTIONS, parseModelPreset } from "../model-picker.ts";
 import { allowsModelSwitch, isModelSwitchList, webModelArgs } from "../model-switch.ts";
-import { TaskReader, taskFileCandidates } from "./tasks.ts";
+import { TaskReader, summariseWorklist, taskFileCandidates, type TaskSummary } from "./tasks.ts";
 import type { AgentStatus, ModelReply, ModelRequest, PromptFromWeb, ReloadAgent, ReloadAgentReply, ReloadBlocker, SessionCloseReply, StatusItem, TaskItem } from "../protocol.ts";
 import { tmuxHint } from "../tmux.ts";
 import { BridgeClient } from "./client.ts";
@@ -36,6 +36,8 @@ const WATCH_REQUEST_CHANNEL = "pi-watch:request:v1";
 const WATCH_RESPONSE_CHANNEL = "pi-watch:response:v1";
 const WATCH_REQUEST_SCHEMA = "pi-watch.extension-request.v1";
 const WATCH_RESPONSE_SCHEMA = "pi-watch.extension-response.v1";
+const WORKLIST_REQUEST_CHANNEL = "pi-worklist:request:v1";
+const WORKLIST_CHANGED_CHANNEL = "pi-worklist:changed:v1";
 /** pi-compact-at is optional; the console only talks to it over pi.events. */
 const COMPACT_REQUEST_CHANNEL = "pi-compact-at:request:v1";
 const COMPACT_RESPONSE_CHANNEL = "pi-compact-at:response:v1";
@@ -125,6 +127,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 	let tasksDone = 0;
 	let taskItems: TaskItem[] = [];
 	const taskReader = new TaskReader();
+	let worklistActive = false;
 	const refreshModelCatalog = createModelCatalogRefresher();
 	let applyingModel = false;
 	let reloadPending = false;
@@ -214,7 +217,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 	const working = (): boolean => busy || compacting;
 
 	function pushStatus(): void {
-		client?.sendStatus();
+		if (client?.connected) client.sendStatus();
 	}
 
 	function queryStatus(requestChannel: string, schema: string): Promise<Array<Record<string, unknown>> | undefined> {
@@ -240,15 +243,25 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		});
 	}
 
-	/** Reads the task list from the task plugin's file; true when it changed. */
+	/** Prefers the session's worklist over pi-tasks' legacy file; true when the displayed summary changes. */
 	function refreshTasks(): boolean {
-		const cwd: string | undefined = ctxRef?.cwd;
-		if (!cwd || !sessionId) return false;
-		const summary = taskReader.read(taskFileCandidates(cwd, sessionId));
+		if (!sessionId) return false;
+		let summary: TaskSummary | null | undefined;
+		// Pi dispatches pi.events synchronously. A response (even empty) selects the worklist for this runtime.
+		pi.events.emit(WORKLIST_REQUEST_CHANNEL, {
+			sessionId,
+			respond: (data: unknown) => { if (summary === undefined) summary = summariseWorklist(data) ?? null; },
+		});
+		if (summary !== undefined) worklistActive = true;
+		else if (!worklistActive && ctxRef?.cwd) summary = taskReader.read(taskFileCandidates(ctxRef.cwd, sessionId));
 		if (summary === undefined) return false;
-		tasks = summary?.open ?? 0;
-		tasksDone = summary?.done ?? 0;
-		taskItems = summary?.items ?? [];
+		const open = summary?.open ?? 0;
+		const done = summary?.done ?? 0;
+		const items = summary?.items ?? [];
+		if (open === tasks && done === tasksDone && JSON.stringify(items) === JSON.stringify(taskItems)) return false;
+		tasks = open;
+		tasksDone = done;
+		taskItems = items;
 		return true;
 	}
 
@@ -357,6 +370,9 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		responseUnsubscribers.push(pi.events.on(JOB_RESPONSE_CHANNEL, respond(JOB_RESPONSE_SCHEMA, "tasks")));
 		responseUnsubscribers.push(pi.events.on(WATCH_RESPONSE_CHANNEL, respond(WATCH_RESPONSE_SCHEMA, "watches")));
 		responseUnsubscribers.push(
+			pi.events.on(WORKLIST_CHANGED_CHANNEL, (event: AnyCtx) => {
+				if (sessionId && event?.sessionId === sessionId && refreshTasks()) pushStatus();
+			}),
 			pi.events.on(COMPACT_RESPONSE_CHANNEL, (event: AnyCtx) => {
 				if (event?.schema_version !== COMPACT_RESPONSE_SCHEMA) return;
 				pendingCompactAt.get(event?.request_id)?.({
@@ -635,7 +651,11 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 			socketPath: consolePaths(consoleDir()).socket,
 			sessionId,
 			cwd: ctx.cwd ?? process.cwd(),
-			status: currentStatus,
+			status: () => {
+				// Read the current list for each hello, including reconnects that missed a change event.
+				if (!client?.connected) refreshTasks();
+				return currentStatus();
+			},
 			...(interactive ? { ephemeral: true } : {}),
 			...(tmux ? { tmux } : {}),
 			// Child Pi processes can inherit the environment; only the launch ID qualifies.
@@ -1213,6 +1233,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		compactAnnounced = false;
 		activity = null;
 		taskReader.forget();
+		worklistActive = false;
 		tasks = 0;
 		tasksDone = 0;
 		taskItems = [];

@@ -8,7 +8,7 @@ export const KINDS = {
 	jobs: { icon: "🖥️", one: "job", many: "jobs", count: "jobs", items: "jobItems" },
 	watches: { icon: "👀", one: "watch", many: "watches", count: "watches", items: "watchItems" },
 	subagents: { icon: "🤖", one: "subagent", many: "subagents", count: "subagents", items: "subagentItems" },
-	// The count is the open tasks (pending or in progress); the list also holds the latest completed ones.
+	// Worklist supplies open tasks only; legacy pi-tasks can also supply recent completions.
 	tasks: { icon: "☑️", one: "open task", many: "open tasks", count: "tasks", items: "taskItems" },
 };
 
@@ -97,7 +97,8 @@ function listHtml(agent, kind, now) {
 		.join("");
 	const more = totalOf(agent, kind) - items.length;
 	const activity = kind === "watches" ? "Active watches" : `Running ${many}`;
-	const head = kind === "tasks" ? `Tasks (${agent.tasks} open · ${agent.tasksDone ?? 0} done)` : `${activity} (${agent[KINDS[kind].count]})`;
+	const done = agent.tasksDone ? ` · ${agent.tasksDone} done` : "";
+	const head = kind === "tasks" ? `Tasks (${agent.tasks} open${done})` : `${activity} (${agent[KINDS[kind].count]})`;
 	return `<div class="rhead"><b>${icon} ${head}</b><button class="rclose" title="Close">✕</button></div><ul>${rows}</ul>${more > 0 ? `<div class="rmore">…and ${more} more</div>` : ""}`;
 }
 

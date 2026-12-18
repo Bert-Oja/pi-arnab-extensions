@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { TaskReader, summariseTasks, taskFileCandidates } from "../src/bridge/tasks.ts";
+import { TaskReader, summariseTasks, summariseWorklist, taskFileCandidates } from "../src/bridge/tasks.ts";
 
 const task = (id: string, status: string, extra: Record<string, unknown> = {}) => ({ id, subject: `task ${id}`, description: "d", status, blocks: [], blockedBy: [], metadata: {}, ...extra });
 
@@ -33,6 +33,24 @@ test("unusable records are skipped and an unusable file gives no summary", () =>
 	assert.equal(summariseTasks({ tasks: "no" }), undefined);
 	const s = summariseTasks({ tasks: [null, 5, { id: 1, status: "pending" }, { id: "a", status: "weird" }, { id: "b", status: "pending", subject: 12 }] });
 	assert.deepEqual(s, { open: 1, done: 0, items: [{ id: "b", subject: "(untitled task)", state: "pending" }] });
+});
+
+test("a worklist summary keeps the open total and blockers outside its capped rows, but never shows closed tasks", () => {
+	const summary = summariseWorklist({ open: 30, items: [
+		{ id: "343", subject: "already finished", state: "completed" },
+		{ id: "344", subject: "abandoned", state: "cancelled" },
+		{ id: "345", subject: "  retest\n the   patch ", state: "in_progress", blockedBy: ["123", "not an id", 78] },
+		{ id: "T#346", subject: "not a decimal id", state: "pending" },
+		...Array.from({ length: 29 }, (_, i) => ({ id: String(347 + i), subject: "queued", state: "pending" })),
+	] });
+	assert.equal(summary?.open, 30);
+	assert.equal(summary?.done, 0);
+	assert.equal(summary?.items.length, 20);
+	assert.deepEqual(summary?.items[0], { id: "345", subject: "retest the patch", state: "in_progress", blockedBy: ["123"] });
+	assert.equal(summary?.items[1]?.id, "347");
+	assert.deepEqual(summariseWorklist({ open: 0, items: [] }), { open: 0, done: 0, items: [] });
+	assert.equal(summariseWorklist({ open: -1, items: [] }), undefined);
+	assert.equal(summariseWorklist({ open: 1, items: null }), undefined);
 });
 
 test("task file locations follow the plugin: workspace session file, the agent-directory one, and the PI_TASKS override", () => {

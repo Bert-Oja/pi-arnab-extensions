@@ -1,0 +1,259 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test, { type TestContext } from "node:test";
+import { Worker } from "node:worker_threads";
+import type { Registration, Resolver } from "../src/identity.ts";
+import { LocalWorklist } from "../src/worklist.ts";
+
+function fixture(t: TestContext) {
+	const root = mkdtempSync(join(tmpdir(), "worklist-"));
+	const path = join(root, "worklist.db");
+	const handles: LocalWorklist[] = [];
+	const peers = new Map<string, Registration>();
+	const register = (sessionId: string, name: string, agentId = randomUUID() as string) => {
+		const entry: Registration = { agentId, sessionId, name, status: "active" };
+		peers.set(agentId, entry);
+		return entry;
+	};
+	const session = (id: string, team = false) => {
+		const resolve: Resolver = async (ids) => ({
+			self: [...peers.values()].find((p) => p.sessionId === id) ?? null,
+			agents: [...peers.values()].filter((p) => ids.includes(p.agentId)),
+		});
+		const handle = new LocalWorklist(path, id, team ? resolve : undefined);
+		handles.push(handle);
+		return handle;
+	};
+	t.after(() => {
+		for (const handle of handles) handle.close();
+		rmSync(root, { recursive: true, force: true });
+	});
+	return { path, session, register };
+}
+async function notices(owner: LocalWorklist) {
+	const bodies: string[] = [];
+	await owner.drain((_id, body) => bodies.push(body));
+	return bodies;
+}
+
+test("standalone default lists and Console snapshots are personal/open; closed history survives reopen and resume", async (t) => {
+	const { session } = fixture(t);
+	const alice = session("private-a"), bob = session("private-b");
+	assert.deepEqual(await alice.create({ subject: "First" }), { id: 1 });
+	await bob.create({ subject: "Second" });
+	await alice.create({ subject: "Third" });
+	await alice.update({ taskId: 1, status: "in_progress" });
+	await alice.update({ taskId: 1, status: "completed", result: "Done" });
+	assert.deepEqual(await alice.list(), { tasks: [{ id: 3, subject: "Third", status: "pending" }] });
+	assert.deepEqual(alice.summary(), { open: 1, items: [{ id: "3", subject: "Third", state: "pending" }] });
+	assert.equal((await bob.get(1)).result, "Done");
+	assert.equal((await alice.list({ status: "completed" })).tasks.length, 1);
+	assert.equal((await bob.list({ assignee: "all", status: "all" })).tasks.length, 3);
+	alice.close();
+	const resumed = session("private-a");
+	await resumed.update({ taskId: 1, status: "pending" });
+	await resumed.update({ taskId: 1, status: "cancelled" });
+	const detail = await resumed.get(1, true);
+	assert.ok(detail.startedAt && detail.cancelledAt && !detail.completedAt && !detail.result);
+	assert.deepEqual(detail.history?.map((e) => e.kind), ["created", "in_progress", "completed", "reopened", "cancelled"]);
+	assert.equal(detail.history?.[2]?.result, "Done");
+	assert.doesNotMatch(JSON.stringify(detail), /private-a/);
+	assert.deepEqual(await notices(resumed), []);
+});
+
+test("a team registration follows its agent; old sessions, unrelated registrations and forks do not take over", async (t) => {
+	const { register, session } = fixture(t);
+	const firstId = randomUUID(), nextId = randomUUID();
+	const original = session(firstId, true);
+	await original.create({ subject: "Before joining" });
+	const first = register(firstId, "Lead");
+	assert.equal((await original.get(1)).createdBy.agentId, first.agentId);
+	assert.equal((await session(firstId).list()).tasks.length, 1, "optional plugin can be disabled");
+	const fork = session(nextId, true);
+	assert.deepEqual(await fork.list(), { tasks: [] });
+	register(nextId, "Lead renamed", first.agentId);
+	assert.equal((await fork.list()).tasks.length, 1);
+	assert.equal((await session(firstId).list()).tasks.length, 0);
+	register(firstId, "Different registration");
+	await assert.rejects(original.update({ taskId: 1, subject: "Wrong" }), /Only the assignee/);
+	await fork.update({ taskId: 1, status: "completed" });
+	const current = await fork.get(1, true);
+	assert.equal(current.assignee.name, "Lead renamed");
+	assert.equal(current.completedBy?.agentId, first.agentId);
+	assert.deepEqual(current.history?.[0]?.actor, { agentId: first.agentId, name: "Lead", isSelf: true });
+	assert.deepEqual(current.history?.[0]?.assignee, current.history?.[0]?.actor);
+	assert.doesNotMatch(JSON.stringify(current), new RegExp(`${firstId}|${nextId}`));
+});
+
+test("a delayed registry lookup cannot reclaim a team binding from a newer session", async (t) => {
+	const { path, register, session } = fixture(t);
+	const first = register("old", "Lead");
+	await session("old", true).create({ subject: "Owned by Lead" });
+	let release!: () => void;
+	const waiting = new Promise<void>((resolve) => { release = resolve; });
+	const stale = new LocalWorklist(path, "old", async () => {
+		await waiting;
+		return { self: first, agents: [] };
+	});
+	try {
+		const delayed = stale.update({ taskId: 1, status: "completed" });
+		register("new", "Lead", first.agentId);
+		const current = session("new", true);
+		await current.refreshIdentity();
+		release();
+		await assert.rejects(delayed, /identity changed/);
+		assert.equal(current.summary().open, 1);
+		assert.equal(stale.summary().open, 0);
+	} finally { stale.close(); }
+});
+
+test("apply permissions against the pre-update owner, preserve results, and notify on reassignment", async (t) => {
+	const { session, register } = fixture(t);
+	const lead = register("secret-lead", "Lead");
+	const worker = register("secret-worker", "Reviewer");
+	worker.alias = "Desk";
+	const a = session(lead.sessionId, true), b = session(worker.sessionId, true), c = session("secret-third");
+	await b.refreshIdentity();
+	await a.create({ subject: "Validate", assignee: worker.agentId });
+	assert.match((await notices(b))[0]!, /Lead assigned you T#1/);
+	assert.deepEqual(await notices(b), []);
+	await assert.rejects(a.update({ taskId: 1, subject: "Illicit edit" }), /Only the assignee/);
+	await assert.rejects(c.update({ taskId: 1, assignee: "self", status: "completed" }), /separately/);
+	for (const status of ["cancelled", "completed"] as const) {
+		await assert.rejects(b.update({ taskId: 1, status, result: "  " }), /Include a result/);
+	}
+	await b.update({ taskId: 1, description: "desk review" });
+	await b.update({ taskId: 1, status: "completed", result: "Verified" });
+	const detail = await b.get(1, true);
+	assert.equal(detail.completedBy?.alias, "Desk");
+	assert.equal(detail.description, "desk review");
+	assert.doesNotMatch(JSON.stringify(detail), /secret-/);
+	assert.match((await notices(a))[0]!, /Reviewer completed T#1.*\nVerified/);
+	await b.update({ taskId: 1, status: "pending" });
+	await c.update({ taskId: 1, assignee: "self" });
+	assert.match((await notices(b))[0]!, /no longer yours/);
+	assert.deepEqual(await notices(c), []);
+	await c.update({ taskId: 1, status: "cancelled", result: "No longer needed" });
+	assert.match((await notices(a))[0]!, /cancelled.*\nNo longer needed/);
+	assert.equal((await a.list({ createdBy: "self", status: "cancelled", assignee: "all" })).tasks.length, 1);
+});
+
+test("dependencies are atomic, derived and cross-agent; only the last completed prerequisite releases work", async (t) => {
+	const { session } = fixture(t);
+	const a = session("alpha"), b = session("bravo");
+	await a.create({ subject: "One" });
+	await a.create({ subject: "Two" });
+	await b.create({ subject: "Both", blockedBy: [1, 2] });
+	await b.update({ taskId: 3, status: "in_progress" });
+	assert.deepEqual((await b.list({ status: "blocked" })).tasks[0]?.unresolvedBlockers, [1, 2]);
+	assert.equal((await b.list({ status: "in_progress" })).tasks.length, 1);
+	assert.deepEqual((await a.get(2)).blocks, [3]);
+	await assert.rejects(a.update({ taskId: 1, addBlockedBy: [2, 3] }), /cycle/);
+	assert.equal((await a.get(1)).blockedBy, undefined, "partial changes rolled back");
+	await assert.rejects(a.create({ subject: "Missing", blockedBy: [888] }), /does not exist/);
+	await a.update({ taskId: 1, status: "completed" });
+	assert.deepEqual(await notices(b), []);
+	await a.update({ taskId: 2, status: "cancelled" });
+	assert.match((await notices(b))[0]!, /cancelled/);
+	assert.deepEqual((await b.get(3)).unresolvedBlockers, [2]);
+	await a.update({ taskId: 2, status: "pending" });
+	assert.deepEqual(await notices(b), [], "a cancelled prerequisite never stopped blocking work");
+	await a.update({ taskId: 2, status: "completed" });
+	await a.update({ taskId: 2, status: "completed" });
+	assert.equal((await notices(b)).length, 1);
+	assert.equal((await b.get(3)).status, "in_progress");
+	await a.update({ taskId: 1, status: "pending" });
+	assert.match((await notices(b))[0]!, /reopened/);
+	await a.update({ taskId: 1, status: "completed" });
+	assert.match((await notices(b))[0]!, /ready/);
+	await b.create({ subject: "Already ready", blockedBy: [1] });
+	assert.match((await notices(b))[0]!, /ready/);
+	await b.update({ taskId: 4, addBlockedBy: [1] });
+	assert.deepEqual(await notices(b), []);
+	await b.update({ taskId: 4, addBlockedBy: [3] });
+	await b.update({ taskId: 4, status: "completed" });
+	assert.equal((await b.get(4)).status, "completed", "can close blocked work");
+});
+
+test("another handle recovers mail after a crashed dispatcher's lease expires, but not before", async (t) => {
+	const { path, register, session } = fixture(t);
+	const peer = register("recipient", "Owner");
+	const receiver = session("recipient", true);
+	await receiver.refreshIdentity();
+	await session("creator", true).create({ subject: "Recovery", assignee: peer.agentId });
+	const db = new DatabaseSync(path);
+	try {
+		db.prepare("UPDATE notices SET lease = 'crashed', lease_until = ?").run(Date.now() + 30_000);
+		assert.deepEqual(await notices(receiver), []);
+		db.exec("UPDATE notices SET lease_until = 0");
+		const simultaneous = await Promise.all([notices(receiver), notices(session("recipient", true))]);
+		assert.equal(simultaneous.flat().length, 1);
+		assert.match(simultaneous.flat()[0]!, /Recovery/);
+	} finally { db.close(); }
+});
+
+test("coalesced notices survive dispatch failure and recipient movement", async (t) => {
+	const { register, session } = fixture(t);
+	const lead = register("first", "Lead"), peer = register("second", "Peer");
+	const a = session(lead.sessionId, true), b = session(peer.sessionId, true);
+	await a.create({ subject: "Build", assignee: peer.agentId });
+	await a.create({ subject: "Review", blockedBy: [1] });
+	await b.update({ taskId: 1, status: "completed", result: "OK" });
+	await assert.rejects(a.drain(() => { throw new Error("not ready"); }), /not ready/);
+	register("next", "Lead", lead.agentId);
+	assert.deepEqual(await notices(a), [], "old session rechecks identity before dispatch");
+	const next = session("next", true);
+	await next.refreshIdentity();
+	const delivered = await notices(next);
+	assert.equal(delivered.length, 1);
+	assert.match(delivered[0]!, /completed T#1.*\nOK[\s\S]+T#2.*ready/);
+	assert.deepEqual(await notices(next), []);
+});
+
+test("pagination uses task IDs; text and filter queries intersect without exposing standalone keys", async (t) => {
+	const { register, session } = fixture(t);
+	const a = register("private-id", "Lead"), b = register("other-id", "Other");
+	const owner = session(a.sessionId, true);
+	for (const subject of ["First", "Second", "Third"]) await owner.create({ subject, description: "A benchmark" });
+	const options = { limit: 2, query: "^first|benchMARK$", assignee: [b.agentId, a.agentId], createdBy: [a.agentId] };
+	const first = await owner.list(options);
+	assert.equal(first.tasks.length, 2);
+	assert.doesNotMatch(JSON.stringify(first), /private-id/);
+	await owner.update({ taskId: 1, status: "completed" });
+	const second = await owner.list({ ...options, cursor: first.cursor! });
+	assert.deepEqual(second.tasks.map((item) => item.id), [3]);
+	assert.equal(second.cursor, undefined);
+	await assert.rejects(owner.list({ query: "[" }), /Invalid regular expression/);
+});
+
+test("concurrent independent writers allocate one sequence and cannot race a cycle into the graph", async (t) => {
+	const { path, session } = fixture(t);
+	const local = session("one");
+	await local.create({ subject: "One" });
+	await local.create({ subject: "Two" });
+	const run = (id: number) => new Promise<string>((resolve, reject) => {
+		const worker = new Worker(`
+			const { parentPort, workerData } = require('node:worker_threads');
+			import(workerData.module).then(async ({ LocalWorklist }) => {
+				const list = new LocalWorklist(workerData.path, 'one');
+				try {
+					for (let i = 0; i < 10; i++) await list.create({ subject: 'Worker ' + i });
+					await list.update({ taskId: workerData.id, addBlockedBy: [3 - workerData.id] });
+					parentPort.postMessage('ok');
+				} catch (e) { parentPort.postMessage(e.message); }
+				finally { list.close(); }
+			});`, { eval: true, workerData: { path, id, module: new URL("../src/worklist.ts", import.meta.url).href } });
+		worker.once("message", resolve);
+		worker.once("error", reject);
+	});
+	const results = await Promise.all([run(1), run(2)]);
+	assert.equal(results.filter((result) => result === "ok").length, 1);
+	assert.ok(results.some((result) => result.includes("cycle")));
+	assert.deepEqual((await local.list()).tasks.map((item) => item.id), Array.from({ length: 22 }, (_, i) => i + 1));
+	assert.equal(local.summary().open, 22);
+	assert.equal(local.summary().items.length, 20);
+});
