@@ -121,7 +121,7 @@ process, which is not how team registration is meant to be used.
 | `team_get_self_uuid` | Return this agent's persistent team UUID |
 | `team_get_self` | Return focused identity, role, instance, and liveness information |
 | `team_search_agents` | Find active registrations by regex on registered name, Console alias, or UUID; get team tags when present |
-| `team_list_agents` | Browse the roster for duties, teams, liveness, and reported model; optionally filter by `teams` or include inactive/archived entries |
+| `team_list_agents` | Browse the roster for duties, teams, liveness, Console aliases, and reported model; optionally filter by `teams` or include inactive/archived entries |
 | `team_send_message` | Persist a direct message and deliver a steering/idle-wakeup notification |
 | `team_broadcast` | Deliver durable direct messages to chosen agents, chosen teams, or (`all: true`) every active agent |
 | `team_reply` | Reply to a direct message with automatic recipient resolution and `reply_to` threading |
@@ -136,8 +136,8 @@ Use `team_search_agents` for targeted lookup and `team_list_agents` for browsing
 ```
 
 Each match includes `agent_id`, `name`, and `matched_fields`, plus `alias` and
-`teams` when present. Use `agent_id` to address a teammate; use `teams` for team
-broadcasts. The regex is case-insensitive and tested separately on name, alias,
+`teams` when present. Only a match for the calling agent includes `is_self: true`.
+Use `agent_id` to address a teammate; use `teams` for team broadcasts. The regex is case-insensitive and tested separately on name, alias,
 and UUID, not on team tags. Use a bare JavaScript pattern without `/.../`
 delimiters. Results follow the roster's name order and default to 10 matches
 (maximum 30). `truncated: true` means more agents matched. Patterns are limited
@@ -146,8 +146,9 @@ to 256 characters, and expensive searches time out.
 Users can edit aliases in the Console, and aliases may change more often than
 registered names. Alias lookup is optional: it uses the local Console hub's
 private Unix socket and requires both to use the same team registry. Without a
-compatible running hub, search still works on registered names and UUIDs.
-`PI_TEAM_CONSOLE=off` skips alias lookup.
+compatible running hub, search still works on registered names and UUIDs, and
+the roster and inbox continue to work without aliases. `PI_TEAM_CONSOLE=off`
+skips alias lookup.
 
 `team_list_agents` includes `model` (`provider/model-id`) for live agents that
 have reported it. Both the querying agent and the agents it wants model info for
@@ -170,7 +171,7 @@ Delivery defaults to `inline`, so the native message includes the sender UUID,
 message UUID, and complete body:
 
 ```text
-Team message from Sender (<sender-uuid>), message <message-uuid>:
+Team message from Sender (alias: Review Desk) (<sender-uuid>), message <message-uuid>:
 
 Please review the PR and reply when it is merged.
 ```
@@ -192,7 +193,10 @@ Reply notifications include `in reply to <message-uuid>` when threaded. Both
 `team_send_message` and `team_reply` default to `delivery="inline"`; either
 can use `delivery="reference"` for sensitive content. The native reference
 message contains only sender/message/thread metadata, and the recipient uses
-`team_read_messages(message_id=...)` to retrieve the body.
+`team_read_messages(message_id=...)` to retrieve the body. Both types of
+notification show the sender's Console alias when available. Inbox reads return
+`from` (the sender UUID), `from_name` when known, and `from_alias` when available.
+Aliases are looked up at delivery or read time, not saved with the message.
 
 Inline messages record a read receipt when the receiving extension sends the
 custom notification. Reference messages record one when the recipient reads

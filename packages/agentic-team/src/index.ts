@@ -9,9 +9,9 @@ import { sendNativeNotification } from "pi-durable-inbox";
 
 import { TEAM_COMMANDS } from "./commands.ts";
 import { agentsInTeams, resolveAudience } from "./audience.ts";
-import { InboxDelivery } from "./inbox-delivery.ts";
 import { readConsoleAliases } from "./console-alias.ts";
-import { isTeamMessageId, parseInlineMessageId } from "./message-format.ts";
+import { InboxDelivery, resolveTeamSender } from "./inbox-delivery.ts";
+import { isTeamMessageId, parseInlineMessageId, teamSenderLabel } from "./message-format.ts";
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, MAX_SEARCH_PATTERN, searchAgents } from "./search.ts";
 import { beginSessionTransition } from "./session-transition.ts";
 import { normalizeTeamNames, TeamStore } from "./store.ts";
@@ -70,6 +70,7 @@ function storeTeamReloadBridge(bridge: TeamReloadBridge): void {
 
 interface TeamNotificationDetails {
 	senderName: string;
+	senderAlias?: string;
 	messageId?: string;
 	delivery?: "inline" | "reference";
 }
@@ -82,10 +83,12 @@ function toolResult(data: unknown, isError = false) {
 	};
 }
 
-function messageResult(message: TeamMessage) {
+function messageResult(message: TeamMessage, fromName?: string, fromAlias?: string) {
 	return {
 		id: message.metadata.id,
 		from: message.metadata.from,
+		...(fromName ? { from_name: fromName } : {}),
+		...(fromAlias ? { from_alias: fromAlias } : {}),
 		to: message.metadata.to,
 		created_at: message.metadata.created_at,
 		reply_to: message.metadata.reply_to,
@@ -119,7 +122,7 @@ export default function teamExtension(pi: ExtensionAPI) {
 
 	pi.registerMessageRenderer<TeamNotificationDetails>(TEAM_NOTIFICATION_TYPE, (message, _options, theme) => {
 		const details = message.details;
-		const sender = details?.senderName ?? "Team message";
+		const sender = teamSenderLabel(details?.senderName ?? "Team message", details?.senderAlias);
 		const id = details?.messageId ? ` ${theme.fg("dim", `(${details.messageId})`)}` : "";
 		return new Text(`${theme.fg("accent", "[team]")} ${theme.fg("accent", sender)}${id}`, 0, 0);
 	});
@@ -135,6 +138,7 @@ export default function teamExtension(pi: ExtensionAPI) {
 					content: prompt,
 					details: {
 						senderName: sender.name,
+						...(sender.alias ? { senderAlias: sender.alias } : {}),
 						messageId: message.metadata.id,
 						delivery: message.metadata.delivery ?? "inline",
 					},
@@ -467,7 +471,7 @@ export default function teamExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "team_search_agents",
 		label: "Search team agents",
-		description: "Find active team registrations by a case-insensitive JavaScript regular expression, tested separately against the registered name, Console alias when available, and agent UUID. Users can edit aliases in the Console, and aliases may change more often than registered names. Use | to search for alternatives. Returns matching fields, team tags when present, and UUIDs for addressing. Use team_list_agents instead for roster, liveness, model, or inactive/archived details.",
+		description: "Find active team registrations by a case-insensitive JavaScript regular expression, tested separately against the registered name, Console alias when available, and agent UUID. Users can edit aliases in the Console, and aliases may change more often than registered names. Use | to search for alternatives. Returns matching fields, team tags when present, and UUIDs for addressing. A match for the calling agent includes is_self: true. Use team_list_agents instead for roster, liveness, model, or inactive/archived details.",
 		promptSnippet: "Find teammates and their UUIDs by regex on name, Console alias, or UUID",
 		promptGuidelines: ["Prefer team_search_agents for targeted lookup. If results are ambiguous, refine the pattern rather than guessing a recipient."],
 		executionMode: "sequential",
@@ -478,17 +482,21 @@ export default function teamExtension(pi: ExtensionAPI) {
 		async execute(_toolCallId, params, signal) {
 			const roster = await store.listAgents();
 			const aliases = await readConsoleAliases(store.root, roster, signal);
-			return toolResult(await searchAgents(roster.map((agent) => {
+			const result = await searchAgents(roster.map((agent) => {
 				const alias = aliases.get(agent.agent_id);
 				return alias ? { ...agent, alias } : agent;
-			}), params.pattern, params.limit, signal));
+			}), params.pattern, params.limit, signal);
+			return toolResult({
+				...result,
+				agents: result.agents.map((agent) => agent.agent_id === selfAgentId ? { ...agent, is_self: true } : agent),
+			});
 		},
 	});
 
 	pi.registerTool({
 		name: "team_list_agents",
 		label: "List team agents",
-		description: "Browse the team roster, mark this session's entry, and distinguish live, stale, inactive, and archived entries. Live agents include their current provider/model-id if they have reported it. Optionally list only the members of the given teams (any of them). Use team_search_agents for finding particular agents by name, alias, or UUID.",
+		description: "Browse the team roster, mark this session's entry, and distinguish live, stale, inactive, and archived entries. Includes Console aliases when available and reported provider/model-id for live agents. Optionally list only the members of the given teams (any of them). Use team_search_agents for finding particular agents by name, alias, or UUID.",
 		promptSnippet: "Browse the team roster, optionally by team, including liveness and model information",
 		parameters: Type.Object({
 			teams: Type.Optional(Type.Array(Type.String({ description: "Team slug" }), {
@@ -497,14 +505,22 @@ export default function teamExtension(pi: ExtensionAPI) {
 			include_inactive: Type.Optional(Type.Boolean()),
 			include_archived: Type.Optional(Type.Boolean()),
 		}),
-		async execute(_toolCallId, params) {
+		async execute(_toolCallId, params, signal) {
 			const everyone = await store.listAgents(params.include_inactive ?? false, params.include_archived ?? false);
 			const agents = params.teams === undefined ? everyone : agentsInTeams(everyone, params.teams);
+			const [roster, aliases] = await Promise.all([
+				Promise.all(agents.map(withLiveness)),
+				readConsoleAliases(store.root, agents.filter((agent) => agent.status !== "deleted"), signal),
+			]);
 			return toolResult({
-				agents: (await Promise.all(agents.map(withLiveness))).map((agent) => ({
-					...agentSummary(agent),
-					...(agent.live && agent.model ? { model: agent.model } : {}),
-				})),
+				agents: roster.map((agent) => {
+					const alias = aliases.get(agent.agent_id);
+					return {
+						...agentSummary(agent),
+						...(alias ? { alias } : {}),
+						...(agent.live && agent.model ? { model: agent.model } : {}),
+					};
+				}),
 			});
 		},
 	});
@@ -676,21 +692,28 @@ export default function teamExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "team_read_messages",
 		label: "Read team messages",
-		description: "Read this agent's direct inbox, including broadcast deliveries. Reading messages automatically records read receipts.",
+		description: "Read this agent's direct inbox, including broadcast deliveries. Includes the sender UUID, registered name when known, and Console alias when available. Reading messages automatically records read receipts.",
 		promptSnippet: "Read direct team messages with automatic read receipts",
 		parameters: Type.Object({
 			message_id: Type.Optional(Type.String({ description: "Read one direct message from this agent's inbox" })),
 			since: Type.Optional(Type.String({ description: "Return messages after this ISO timestamp" })),
 			limit: Type.Optional(Type.Number({ description: "Maximum messages, from 1 to 200; default 50" })),
 		}),
-		async execute(_toolCallId, params) {
+		async execute(_toolCallId, params, signal) {
 			const options = { since: params.since, limit: params.limit, messageId: params.message_id };
 			const self = requireSelf();
 			const messages = await store.readInbox(self, options);
+			const fromIds = [...new Set(messages.map((message) => message.metadata.from))];
+			// Missing sender metadata must not prevent reading an existing message.
+			const senders = (await Promise.all(fromIds.map((id) => resolveTeamSender(store, id).catch(() => undefined))))
+				.filter((sender) => sender !== undefined);
+			const names = new Map(senders.map((sender) => [sender.agent_id, sender.name]));
+			const aliases = await readConsoleAliases(store.root, senders.filter((sender) => sender.status !== "deleted"), signal);
 			const rendered = [];
 			for (const message of messages) {
 				const receipt = await store.markRead(self, message.metadata.id);
-				rendered.push(messageResult({ ...message, read_at: receipt.read_at }));
+				const from = message.metadata.from;
+				rendered.push(messageResult({ ...message, read_at: receipt.read_at }, names.get(from), aliases.get(from)));
 			}
 			return toolResult({ messages: rendered });
 		},

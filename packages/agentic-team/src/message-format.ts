@@ -15,6 +15,12 @@ export function audienceLabel(audience: { teams?: string[] | undefined; agents?:
 	return parts.length ? parts.join(", ") : "all agents";
 }
 
+export function teamSenderLabel(name: string, alias?: string): string {
+	// The header must stay on one line so Pi can still recover the message ID after a reload.
+	const label = alias?.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
+	return label ? `${name} (alias: ${label})` : name;
+}
+
 export function formatInlineMessage(
 	senderName: string,
 	senderId: string,

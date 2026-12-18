@@ -131,7 +131,7 @@ test("team mutation and identity tools return focused payloads", async (t) => {
 	assert.deepEqual(found.details, {
 		agents: [
 			{ agent_id: other.agent_id, name: "Other", matched_fields: ["agent_id"] },
-			{ agent_id: registered.details.agent_id, name: "Self", teams: ["extensions", "test"], matched_fields: ["name"] },
+			{ agent_id: registered.details.agent_id, name: "Self", teams: ["extensions", "test"], matched_fields: ["name"], is_self: true },
 		],
 		truncated: false,
 	});
