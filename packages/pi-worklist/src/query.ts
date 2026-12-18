@@ -85,11 +85,19 @@ export async function listTasks(db: DatabaseSync, path: string, self: Owner, opt
 }
 
 export function consoleSummary(db: DatabaseSync, self: Owner) {
-	const count = db.prepare("SELECT count(*) AS count FROM tasks WHERE assignee = ? AND status IN ('pending','in_progress')").get(self.key);
+	// Count before the preview limit. A task waiting on several prerequisites is still
+	// one blocked task, even if work had started before it became blocked.
+	const counts = db.prepare(`SELECT CASE
+		WHEN EXISTS (SELECT 1 FROM unresolved u WHERE u.task = t.id) THEN 'blocked'
+		WHEN t.status = 'in_progress' THEN 'inProgress' ELSE 'pending' END AS bucket, count(*) AS n
+		FROM tasks t WHERE t.assignee = ? AND t.status IN ('pending','in_progress') GROUP BY bucket`).all(self.key);
+	const breakdown = { inProgress: 0, pending: 0, blocked: 0 };
+	for (const row of counts) breakdown[row.bucket as keyof typeof breakdown] = Number(row.n);
+	const open = breakdown.inProgress + breakdown.pending + breakdown.blocked;
 	const query = buildQuery(self, { limit: 20 }, true);
 	const items = rows(db, query).slice(0, 20).map((row) => {
 		const blockedBy = (JSON.parse(row.unresolved) as number[]).map(String);
 		return { id: String(row.id), subject: row.subject.slice(0, 120), state: row.status, ...(blockedBy.length ? { blockedBy } : {}) };
 	});
-	return { open: Number(count?.count), items };
+	return { open, breakdown, items };
 }

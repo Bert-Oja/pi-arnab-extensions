@@ -3,6 +3,7 @@ import { store, on, selectedAgent } from "./store.js";
 import { esc } from "./render.js";
 import { contextLines, hasContext } from "./context-format.js";
 import { modelLabel } from "./model-label.js";
+import { taskHeading } from "./task-heading.js";
 
 export const KINDS = {
 	jobs: { icon: "🖥️", one: "job", many: "jobs", count: "jobs", items: "jobItems" },
@@ -97,9 +98,9 @@ function listHtml(agent, kind, now) {
 		.join("");
 	const more = totalOf(agent, kind) - items.length;
 	const activity = kind === "watches" ? "Active watches" : `Running ${many}`;
-	const done = agent.tasksDone ? ` · ${agent.tasksDone} done` : "";
-	const head = kind === "tasks" ? `Tasks (${agent.tasks} open${done})` : `${activity} (${agent[KINDS[kind].count]})`;
-	return `<div class="rhead"><b>${icon} ${head}</b><button class="rclose" title="Close">✕</button></div><ul>${rows}</ul>${more > 0 ? `<div class="rmore">…and ${more} more</div>` : ""}`;
+	const { title, detail } = kind === "tasks" ? taskHeading(agent) : { title: `${activity} (${agent[KINDS[kind].count]})` };
+	const summary = detail ? `<div class="task-breakdown">${esc(detail)}</div>` : "";
+	return `<div class="rhead"><b>${icon} ${esc(title)}</b><button class="rclose" title="Close">✕</button></div>${summary}<ul>${rows}</ul>${more > 0 ? `<div class="rmore">…and ${more} more</div>` : ""}`;
 }
 
 function contextHtml(agent) {

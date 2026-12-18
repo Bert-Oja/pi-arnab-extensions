@@ -19,7 +19,7 @@ import { isThinkingLevel, MAX_MODEL_FAVORITES, MAX_MODEL_OPTIONS, parseModelPres
 import { allowsModelSwitch, webModelArgs } from "../model-switch.ts";
 import { isLayoutAgentId, LayoutDraftError, loadTeamLayout, openTeamLayoutDraft, parseTeamLayout, projectTeamLayout, saveTeamLayoutDraft, type TeamLayout } from "../team-layout.ts";
 import { isSubagentTool, MAX_SUBAGENT_MODELS, reportedModelRef, subagentModelText } from "../subagent-model.ts";
-import { MARK_DETAILS_MAX, MARK_TITLE_MAX, PROTOCOL_VERSION, STATUS_ITEMS_MAX, TASK_ITEMS_MAX, NOTE_BODY_MAX, TOOL_DETAIL_MAX, excerpt, isReloadBlocker } from "../protocol.ts";
+import { MARK_DETAILS_MAX, MARK_TITLE_MAX, PROTOCOL_VERSION, STATUS_ITEMS_MAX, TASK_ITEMS_MAX, taskBreakdownFor, NOTE_BODY_MAX, TOOL_DETAIL_MAX, excerpt, isReloadBlocker } from "../protocol.ts";
 import type {
 	AgentState,
 	StatusItem,
@@ -245,7 +245,7 @@ function cleanStatus(status: AgentStatus): AgentStatus {
 		}
 		return items;
 	};
-	const { jobItems, watchItems, subagentItems, taskItems, ...rest } = status as AgentStatus & Record<string, unknown>;
+	const { jobItems, watchItems, subagentItems, taskItems, taskBreakdown, ...rest } = status as AgentStatus & Record<string, unknown>;
 	const tasks = cleanTasks(taskItems);
 	const jobs = clean(jobItems);
 	const watches = clean(watchItems);
@@ -256,6 +256,7 @@ function cleanStatus(status: AgentStatus): AgentStatus {
 		...(watches ? { watchItems: watches } : {}),
 		...(subagents ? { subagentItems: subagents } : {}),
 		...(tasks ? { taskItems: tasks } : {}),
+		...(taskBreakdown !== undefined ? { taskBreakdown: taskBreakdownFor(taskBreakdown, status.tasks) } : {}),
 	};
 }
 
@@ -1234,6 +1235,7 @@ export class Hub {
 			subagents: status?.subagents ?? 0,
 			tasks: status?.tasks ?? 0,
 			tasksDone: status?.tasksDone ?? 0,
+			...(status?.taskBreakdown !== undefined ? { taskBreakdown: status.taskBreakdown } : {}),
 			...(status?.taskItems?.length ? { taskItems: status.taskItems } : {}),
 			...(status?.jobItems?.length ? { jobItems: status.jobItems } : {}),
 			...(status?.watchItems?.length ? { watchItems: status.watchItems } : {}),

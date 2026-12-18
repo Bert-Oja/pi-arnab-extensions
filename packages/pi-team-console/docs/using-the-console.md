@@ -121,8 +121,11 @@ Team tags, access rules, pins, and mutes are not changed by the editor.
 - **Tasks**: a ☑️ pill ("N open tasks") and a sidebar chip count the agent's
   open tasks (pending or in progress). Tap the pill for up to 20 tasks, with work
   in progress first and `› blocked by #N` for unresolved dependencies.
-  [Worklist](../../pi-worklist/README.md), the suite default, shows only open
-  tasks assigned to this agent and updates even when a teammate makes a change.
+  [Worklist](../../pi-worklist/README.md), the suite default, counts all open
+  tasks assigned to this agent, even beyond the 20 shown. The panel breaks them
+  down into **in progress**, **pending** and **blocked**. A task waiting on a
+  prerequisite counts only as blocked, even if work has started. The counts
+  update when a teammate makes a change.
   If [`@tintinweb/pi-tasks`](https://www.npmjs.com/package/@tintinweb/pi-tasks)
   is enabled, Worklist steps aside and the Console also shows recent completions
   struck through. The bridge reads the session file `pi-tasks`

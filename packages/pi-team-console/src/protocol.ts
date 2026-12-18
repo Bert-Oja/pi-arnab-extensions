@@ -169,7 +169,21 @@ export const STATUS_ITEMS_MAX = 10;
 
 export type TaskState = "pending" | "in_progress" | "completed";
 
-/** One task from the agent's task list (the pi-tasks plugin), as shown in the Tasks list. */
+/** Mutually exclusive Worklist totals, not limited to the preview rows. */
+export interface TaskBreakdown {
+	inProgress: number;
+	pending: number;
+	blocked: number;
+}
+
+export function taskBreakdownFor(value: unknown, open: number | undefined): TaskBreakdown | null {
+	if (!value || typeof value !== "object") return null;
+	const { inProgress, pending, blocked } = value as TaskBreakdown;
+	if (![inProgress, pending, blocked].every((n) => Number.isSafeInteger(n) && n >= 0)) return null;
+	return Number.isSafeInteger(open) && inProgress + pending + blocked === open ? { inProgress, pending, blocked } : null;
+}
+
+/** One task from Worklist or pi-tasks, as shown in the Tasks list. */
 export interface TaskItem {
 	id: string;
 	subject: string;
@@ -260,6 +274,8 @@ export interface AgentStatus {
 	/** Open (pending or in progress) and completed task counts, and the list behind them. */
 	tasks?: number;
 	tasksDone?: number;
+	/** null clears a prior breakdown when using the legacy provider. */
+	taskBreakdown?: TaskBreakdown | null;
 	taskItems?: TaskItem[];
 }
 
@@ -303,6 +319,7 @@ export interface AgentSummary {
 	/** Open and completed tasks, and the list behind them (at most TASK_ITEMS_MAX). */
 	tasks: number;
 	tasksDone: number;
+	taskBreakdown?: TaskBreakdown | null;
 	taskItems?: TaskItem[];
 	/** What is running, for tooltips and the status lists (at most STATUS_ITEMS_MAX each). */
 	jobItems?: StatusItem[];

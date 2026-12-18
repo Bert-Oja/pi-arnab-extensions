@@ -2,12 +2,13 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
-import { TASK_ITEMS_MAX } from "../protocol.ts";
-import type { TaskItem, TaskState } from "../protocol.ts";
+import { TASK_ITEMS_MAX, taskBreakdownFor } from "../protocol.ts";
+import type { TaskBreakdown, TaskItem, TaskState } from "../protocol.ts";
 
 export interface TaskSummary {
 	open: number;
 	done: number;
+	breakdown?: TaskBreakdown;
 	items: TaskItem[];
 }
 
@@ -19,7 +20,7 @@ const clip = (value: unknown, n: number): string => (typeof value === "string" ?
 /** Maps the worklist's personal open-task snapshot to the existing Console status. */
 export function summariseWorklist(data: unknown): TaskSummary | undefined {
 	if (!data || typeof data !== "object") return undefined;
-	const { open, items: rows } = data as { open?: unknown; items?: unknown };
+	const { open, items: rows, breakdown: raw } = data as { open?: unknown; items?: unknown; breakdown?: unknown };
 	if (typeof open !== "number" || !Number.isSafeInteger(open) || open < 0 || !Array.isArray(rows)) return undefined;
 	const items: TaskItem[] = [];
 	for (const row of rows) {
@@ -30,7 +31,8 @@ export function summariseWorklist(data: unknown): TaskSummary | undefined {
 		const blockers = Array.isArray(blockedBy) ? blockedBy.filter(isDecimalId) : [];
 		items.push({ id, subject: clip(subject, 120) || "(untitled task)", state, ...(blockers.length ? { blockedBy: blockers } : {}) });
 	}
-	return { open, done: 0, items };
+	const breakdown = taskBreakdownFor(raw, open);
+	return { open, done: 0, items, ...(breakdown ? { breakdown } : {}) };
 }
 
 /** Where pi-tasks writes this session's JSON file, most likely first. Project-wide and in-memory scopes are not shown. */

@@ -125,6 +125,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 	let settleTimer: NodeJS.Timeout | undefined;
 	let tasks = 0;
 	let tasksDone = 0;
+	let taskBreakdown: TaskSummary["breakdown"];
 	let taskItems: TaskItem[] = [];
 	const taskReader = new TaskReader();
 	let worklistActive = false;
@@ -196,6 +197,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 			subagents: subagents.size,
 			tasks,
 			tasksDone,
+			taskBreakdown: taskBreakdown ?? null,
 			taskItems,
 			jobItems,
 			watchItems,
@@ -258,9 +260,12 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		const open = summary?.open ?? 0;
 		const done = summary?.done ?? 0;
 		const items = summary?.items ?? [];
-		if (open === tasks && done === tasksDone && JSON.stringify(items) === JSON.stringify(taskItems)) return false;
+		// A dependency outside the preview can change the counts without changing any visible row.
+		if (open === tasks && done === tasksDone && JSON.stringify(summary?.breakdown) === JSON.stringify(taskBreakdown)
+			&& JSON.stringify(items) === JSON.stringify(taskItems)) return false;
 		tasks = open;
 		tasksDone = done;
+		taskBreakdown = summary?.breakdown;
 		taskItems = items;
 		return true;
 	}
@@ -1236,6 +1241,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		worklistActive = false;
 		tasks = 0;
 		tasksDone = 0;
+		taskBreakdown = undefined;
 		taskItems = [];
 		// Every root session connects by default when a hub is configured on this
 		// machine; with no config the extension stays inert. /web stop lasts until

@@ -108,7 +108,7 @@ test("registered-after-start sessions receive delegated work, show open-only sum
 	await a.start(); await b.start();
 	assert.equal(a.tools.size, 4);
 	assert.deepEqual(a.commands, ["other", "tasks"]);
-	assert.deepEqual(a.summary(), { open: 0, items: [] });
+	assert.deepEqual(a.summary(), { open: 0, breakdown: { inProgress: 0, pending: 0, blocked: 0 }, items: [] });
 	assert.equal(a.summary("other"), undefined);
 	await b.call("TaskCreate", { subject: "Started solo" });
 	const agent: Registration = { agentId: randomUUID(), sessionId: "session-b-private", status: "active", name: "Reviewer", alias: "Desk" };
@@ -131,7 +131,7 @@ test("registered-after-start sessions receive delegated work, show open-only sum
 	};
 	await tick();
 	assert.ok(changes > 0);
-	assert.deepEqual(b.summary(), { open: 1, items: [{ id: "2", subject: "Read report", state: "pending" }] });
+	assert.deepEqual(b.summary(), { open: 1, breakdown: { inProgress: 0, pending: 1, blocked: 0 }, items: [{ id: "2", subject: "Read report", state: "pending" }] });
 	assert.equal(b.notices.length, 1);
 	await b.stop();
 	assert.equal(b.summary(), undefined);
@@ -141,7 +141,7 @@ test("registered-after-start sessions receive delegated work, show open-only sum
 	await tick();
 	assert.equal(b.notices.length, 1);
 	await b.call("TaskUpdate", { taskId: 2, status: "completed", result: "Checks passed" });
-	assert.deepEqual(b.summary(), { open: 0, items: [] });
+	assert.deepEqual(b.summary(), { open: 0, breakdown: { inProgress: 0, pending: 0, blocked: 0 }, items: [] });
 	await tick();
 	assert.match(a.notices[0]!, /Checks passed/);
 

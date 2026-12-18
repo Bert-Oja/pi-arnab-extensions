@@ -53,6 +53,16 @@ test("a worklist summary keeps the open total and blockers outside its capped ro
 	assert.equal(summariseWorklist({ open: 1, items: null }), undefined);
 });
 
+test("Worklist counts must partition the open total; an invalid breakdown does not discard the list", () => {
+	const snapshot = (breakdown: unknown) => summariseWorklist({ open: 7, items: [], breakdown });
+	const valid = { inProgress: 2, pending: 3, blocked: 2 };
+	assert.deepEqual(snapshot({ ...valid, extra: "ignored" })?.breakdown, valid);
+	for (const bad of [null, {}, { ...valid, blocked: 1 }, { ...valid, pending: 6, blocked: -1 },
+		{ ...valid, pending: 3.5, blocked: 1.5 }, { ...valid, pending: "3" }]) {
+		assert.deepEqual(snapshot(bad), { open: 7, items: [], done: 0 });
+	}
+});
+
 test("task file locations follow the plugin: workspace session file, the agent-directory one, and the PI_TASKS override", () => {
 	const env = {} as NodeJS.ProcessEnv;
 	assert.deepEqual(taskFileCandidates("/work/ml", "sid", env, "/home/u"), ["/work/ml/.pi/tasks/tasks-sid.json", "/home/u/.pi/agent/tasks/sessions/--work-ml--/tasks-sid.json"]);

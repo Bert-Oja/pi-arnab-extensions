@@ -284,9 +284,10 @@ button.model-chip:hover, button.model-chip[aria-expanded="true"] { border-color:
 .runlist .rname { overflow-wrap:anywhere; }
 .runlist .cmain { font-size:15px; margin:2px 0; }
 .runlist .rmeta, .runlist .rmore { color:var(--muted); font-size:12px; }
+.runlist .task-breakdown { font-size:12px; margin-bottom:6px; line-height:1.5; }
 .runlist li.task { flex-wrap:nowrap; align-items:flex-start; gap:8px; }
 .runlist li.task .rname { flex:1; }
-.runlist li.task .rmeta { flex:none; }
+.runlist li.task .rmeta { flex:none; max-width:45%; overflow-wrap:anywhere; }
 .runlist .tglyph { color:var(--muted); width:1.1em; text-align:center; flex:none; }
 .runlist li.task.in_progress .tglyph { color:var(--accent); }
 .runlist li.task.completed .rname { color:var(--muted); text-decoration:line-through; }

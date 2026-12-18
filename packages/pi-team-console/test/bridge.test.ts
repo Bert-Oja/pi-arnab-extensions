@@ -1028,6 +1028,19 @@ test("the worklist supersedes the legacy file, refreshes only its session on cha
 		assert.ok(agentsMsg(open));
 		assert.deepEqual(agentOf(open)?.taskItems, [task]);
 
+		// No preview change when a hidden task gains a blocker. Counts still travel to the browser.
+		const items = Array.from({ length: 20 }, (_, i) => ({ id: String(i + 1), subject: "Task", state: "pending" }));
+		for (const blocked of [0, 1]) {
+			const breakdown = { inProgress: 0, pending: 21 - blocked, blocked };
+			snapshot = { open: 21, breakdown, items };
+			const changed = browser.next((m) => agentsMsg(m) && agentOf(m)?.taskBreakdown?.blocked === blocked, "full counts changed");
+			fake.events.emit("pi-worklist:changed:v1", { sessionId: KEY });
+			const current = await changed;
+			assert.ok(agentsMsg(current));
+			assert.deepEqual(agentOf(current)?.taskBreakdown, breakdown);
+			assert.deepEqual(agentOf(current)?.taskItems, items);
+		}
+
 		// No notification for this change: even the new hub's first connected snapshot must be fresh.
 		snapshot = { open: 0, items: [] };
 		const restarted = await fx.restart();
@@ -1036,6 +1049,7 @@ test("the worklist supersedes the legacy file, refreshes only its session on cha
 			try {
 				const connected = await nextBrowser.waitFor((m): m is Extract<HubToBrowser, { type: "agents" }> => agentsMsg(m) && agentOf(m)?.connected === true);
 				assert.deepEqual([agentOf(connected)?.tasks, agentOf(connected)?.tasksDone, agentOf(connected)?.taskItems], [0, 0, undefined]);
+				assert.equal(agentOf(connected)?.taskBreakdown, null);
 			} finally {
 				nextBrowser.close();
 			}

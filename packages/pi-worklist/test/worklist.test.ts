@@ -40,6 +40,27 @@ async function notices(owner: LocalWorklist) {
 	return bodies;
 }
 
+test("Console totals partition all open tasks, including blocked work beyond the first 20", async (t) => {
+	const { session } = fixture(t);
+	const owner = session("owner"), peer = session("peer");
+	await peer.create({ subject: "First check" });
+	await peer.create({ subject: "Second check" });
+	for (let i = 0; i < 22; i++) await owner.create({ subject: `Item ${i}` });
+	await owner.update({ taskId: 3, status: "in_progress" });
+	await owner.update({ taskId: 4, status: "in_progress", addBlockedBy: [1, 2] });
+	const before = owner.summary();
+	assert.equal(before.open, 22);
+	assert.equal(before.items.length, 20);
+	assert.deepEqual(before.breakdown, { inProgress: 1, pending: 20, blocked: 1 });
+	await owner.update({ taskId: 24, addBlockedBy: [1] });
+	assert.deepEqual(owner.summary().items, before.items);
+	assert.deepEqual(owner.summary().breakdown, { inProgress: 1, pending: 19, blocked: 2 });
+	await peer.update({ taskId: 1, status: "completed" });
+	assert.deepEqual(owner.summary().breakdown, before.breakdown);
+	await peer.update({ taskId: 2, status: "completed" });
+	assert.deepEqual(owner.summary().breakdown, { inProgress: 2, pending: 20, blocked: 0 });
+});
+
 test("standalone default lists and Console snapshots are personal/open; closed history survives reopen and resume", async (t) => {
 	const { session } = fixture(t);
 	const alice = session("private-a"), bob = session("private-b");
@@ -49,7 +70,7 @@ test("standalone default lists and Console snapshots are personal/open; closed h
 	await alice.update({ taskId: 1, status: "in_progress" });
 	await alice.update({ taskId: 1, status: "completed", result: "Done" });
 	assert.deepEqual(await alice.list(), { tasks: [{ id: 3, subject: "Third", status: "pending" }] });
-	assert.deepEqual(alice.summary(), { open: 1, items: [{ id: "3", subject: "Third", state: "pending" }] });
+	assert.deepEqual(alice.summary(), { open: 1, breakdown: { inProgress: 0, pending: 1, blocked: 0 }, items: [{ id: "3", subject: "Third", state: "pending" }] });
 	assert.equal((await bob.get(1)).result, "Done");
 	assert.equal((await alice.list({ status: "completed" })).tasks.length, 1);
 	assert.equal((await bob.list({ assignee: "all", status: "all" })).tasks.length, 3);
