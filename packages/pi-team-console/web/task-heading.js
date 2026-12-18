@@ -17,13 +17,14 @@ export function taskHeading(agent) {
 	const counts = openCounts(agent);
 	if (!counts) {
 		const done = agent.tasksDone ? ` · ${agent.tasksDone} done` : "";
-		return { title: `Tasks (${agent.tasks} open${done})` };
+		return `Tasks (${agent.tasks} open${done})`;
 	}
 	const { inProgress, pending, blocked } = counts;
 	const detail = [
-		inProgress && `🟢 ${inProgress} in progress`,
+		inProgress && `${inProgress} in progress`,
 		pending && `${pending} pending`,
-		blocked && `🔒 ${blocked} blocked`,
-	].filter(Boolean).join(" · ");
-	return { title: `${agent.tasks} open ${agent.tasks === 1 ? "task" : "tasks"}`, detail };
+		blocked && `${blocked} blocked`,
+	].filter(Boolean).join(", ");
+	const title = `${agent.tasks} open ${agent.tasks === 1 ? "task" : "tasks"}`;
+	return detail ? `${title} (${detail})` : title;
 }

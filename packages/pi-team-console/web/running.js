@@ -98,9 +98,8 @@ function listHtml(agent, kind, now) {
 		.join("");
 	const more = totalOf(agent, kind) - items.length;
 	const activity = kind === "watches" ? "Active watches" : `Running ${many}`;
-	const { title, detail } = kind === "tasks" ? taskHeading(agent) : { title: `${activity} (${agent[KINDS[kind].count]})` };
-	const summary = detail ? `<div class="task-breakdown">${esc(detail)}</div>` : "";
-	return `<div class="rhead"><b>${icon} ${esc(title)}</b><button class="rclose" title="Close">✕</button></div>${summary}<ul>${rows}</ul>${more > 0 ? `<div class="rmore">…and ${more} more</div>` : ""}`;
+	const title = kind === "tasks" ? taskHeading(agent) : `${activity} (${agent[KINDS[kind].count]})`;
+	return `<div class="rhead"><b>${icon} ${esc(title)}</b><button class="rclose" title="Close">✕</button></div><ul>${rows}</ul>${more > 0 ? `<div class="rmore">…and ${more} more</div>` : ""}`;
 }
 
 function contextHtml(agent) {
