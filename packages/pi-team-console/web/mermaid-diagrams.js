@@ -96,7 +96,7 @@ function display(pre, diagram) {
 	pre.replaceWith(figure);
 	details.append(pre);
 	pre.removeAttribute("data-mermaid-source");
-	enableMermaidZoom(scroll, img, diagram, toolbar, saved);
+	enableMermaidZoom(scroll, img, diagram, toolbar, saved, (expanded) => resized?.(scroll, expanded));
 }
 
 async function next() {
@@ -130,7 +130,7 @@ export function rememberMermaidViews(feed) {
 		if (!state) continue;
 		const sourceOpen = figure.querySelector("details").open;
 		views.delete(key);
-		if (state.zoom !== 1 || sourceOpen) views.set(key, { ...state, sourceOpen });
+		if (state.zoom !== 1 || state.expanded || sourceOpen) views.set(key, { ...state, sourceOpen });
 		if (views.size > 48) views.delete(views.keys().next().value);
 	}
 }

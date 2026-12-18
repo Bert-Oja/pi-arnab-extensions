@@ -8,6 +8,13 @@ let listening = false;
 export const fitScale = (image, width, height) => Math.min(1, width / image.w, height / image.h);
 export const clampZoom = (zoom) => Math.max(1, Math.min(MAX_ZOOM, zoom));
 
+export function diagramFits(image, width, viewportHeight) {
+	const compact = fitScale(image, width, Math.min(0.55 * viewportHeight, 480));
+	const tall = fitScale(image, width, 0.85 * viewportHeight);
+	const canExpand = Math.floor(image.h * tall) > Math.floor(image.h * compact);
+	return { compact, tall, canExpand };
+}
+
 export function zoomAnchor(scroll, point, zoom) {
 	return { x: (scroll.x + point.x) / zoom, y: (scroll.y + point.y) / zoom };
 }
@@ -26,8 +33,9 @@ export function mermaidViewState(scroll) {
 }
 
 /** Hold the viewport at Fit size; zooming changes its contents, not the chat layout. */
-export function enableMermaidZoom(scroll, img, image, toolbar, saved) {
+export function enableMermaidZoom(scroll, img, image, toolbar, saved, onHeightChange) {
 	let zoom = saved?.zoom ?? 1;
+	let expanded = saved?.expanded ?? false;
 	let fit = 0;
 	let drag, touch;
 	const button = (label, title) => {
@@ -42,10 +50,12 @@ export function enableMermaidZoom(scroll, img, image, toolbar, saved) {
 	const out = button("−", "Zoom out");
 	const plus = button("+", "Zoom in");
 	const reset = button("Fit", "Fit diagram");
+	const expand = button("Expand height", "Expand height");
+	expand.hidden = true;
 	const position = () => ({ x: scroll.scrollLeft, y: scroll.scrollTop });
 	const center = () => ({ x: scroll.clientWidth / 2, y: scroll.clientHeight / 2 });
 	const move = ({ x, y }) => { scroll.scrollLeft = x; scroll.scrollTop = y; };
-	const snapshot = () => ({ zoom, ...position() });
+	const snapshot = () => ({ zoom, expanded, ...position() });
 
 	function paint() {
 		img.style.width = `${Math.max(1, Math.floor(image.w * fit * zoom))}px`;
@@ -59,8 +69,16 @@ export function enableMermaidZoom(scroll, img, image, toolbar, saved) {
 	}
 
 	function layout() {
-		const next = fitScale(image, scroll.getBoundingClientRect().width, parseFloat(getComputedStyle(scroll).maxHeight));
-		if (!(next > 0) || next === fit) return;
+		const { compact, tall, canExpand } = diagramFits(image, scroll.getBoundingClientRect().width, window.innerHeight);
+		if (!(compact > 0)) return;
+		if (!canExpand) expanded = false;
+		expand.hidden = !canExpand;
+		expand.textContent = expanded ? "Collapse height" : "Expand height";
+		expand.title = expand.textContent;
+		expand.setAttribute("aria-label", expand.textContent);
+		expand.setAttribute("aria-expanded", String(expanded));
+		const next = expanded ? tall : compact;
+		if (next === fit) return;
 		const old = fit;
 		const anchor = old && zoomAnchor(position(), center(), old * zoom);
 		fit = next;
@@ -79,6 +97,14 @@ export function enableMermaidZoom(scroll, img, image, toolbar, saved) {
 	out.onclick = () => setZoom(zoom / STEP);
 	plus.onclick = () => setZoom(zoom * STEP);
 	reset.onclick = () => setZoom(1);
+	expand.onclick = () => {
+		if (expand.hidden) return;
+		expanded = !expanded;
+		layout();
+		onHeightChange(expanded);
+		// The same button remains reachable after it moves down with the chart.
+		expand.scrollIntoView({ block: "nearest" });
+	};
 
 	const point = ({ clientX, clientY }) => {
 		const box = scroll.getBoundingClientRect();

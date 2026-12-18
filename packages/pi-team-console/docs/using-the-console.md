@@ -152,8 +152,10 @@ Team tags, access rules, pins, and mutes are not changed by the editor.
 - **Mermaid diagrams**: fenced `mermaid` blocks in agent replies render as
   diagrams when scrolled into view, fitted to the chat bubble. Pinch to zoom
   and drag to pan inside the chart, or use **−**, **+** and **Fit**. At Fit,
-  a one-finger swipe still scrolls the chat. Select **Show source** to read
-  the code. Unsupported or invalid diagrams
+  a one-finger swipe still scrolls the chat. For a chart limited by the available
+  height, **Expand height** gives it more room inline (up to 85% of the viewport).
+  Select **Collapse height** to return to the compact view. Use **Show source**
+  to read the code. Unsupported or invalid diagrams
   remain plain code. This also works on earlier replies: the Console keeps the
   original Markdown, not the rendered image. A connected agent gets a short
   hint when its hub supports Mermaid, even if no browser tab is open.

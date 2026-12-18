@@ -224,9 +224,12 @@ export function renderFeed(mode = "keep") {
 	if (mode === "reveal") stick = false;
 	rememberMermaidViews(feed);
 	feed.innerHTML = feedHtml();
-	renderMermaid(feed, () => {
+	renderMermaid(feed, (viewport, expanded) => {
+		// Expanding a chart is an explicit request to see more of its bubble.
+		const messageId = expanded ? viewport.closest("[data-mid]")?.dataset.mid : undefined;
+		if (messageId) store.expanded.add(messageId);
 		applyFolding();
-		if (stick && !store.hasNewer) feed.scrollTop = feed.scrollHeight;
+		if (!viewport && stick && !store.hasNewer) feed.scrollTop = feed.scrollHeight;
 		updateLatest();
 	});
 	applyFolding();
