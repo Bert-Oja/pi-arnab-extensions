@@ -11,6 +11,10 @@ of Pi. The **bridge** is an opt-in extension that forwards session activity to
 the hub and delivers prompts from the browser. Both run on the same host under
 the same OS account. The separate `team_*` tools work without either one.
 
+The tasks panel shows open work from [Worklist](../pi-worklist/README.md),
+the suite's default task provider. It also supports existing `pi-tasks` session
+files. See [task provider compatibility](../../docs/plugin-compatibility.md).
+
 ## Setup
 
 Use an existing Pi installation, Node.js 22.19 or newer, and a checkout of this

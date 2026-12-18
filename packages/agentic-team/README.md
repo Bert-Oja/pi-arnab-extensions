@@ -6,6 +6,10 @@ reachable, and [Durable Inbox](../durable-inbox/README.md) keeps messages and
 read receipts on disk through `/reload` and process restarts. Team Console and
 Discord are optional; neither is required for agents to talk to each other.
 
+For work that needs an assignee and a result, use [Worklist](../pi-worklist/README.md),
+included by default. Find the teammate with `team_search_agents` and pass their
+UUID as `assignee` to `TaskCreate`. Messages still work without Worklist.
+
 See [Team policies and guidelines](../../docs/team-policies.md) for examples of
 leads, duties, and when to bring a decision to a person.
 

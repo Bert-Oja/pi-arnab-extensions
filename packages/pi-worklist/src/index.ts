@@ -29,9 +29,29 @@ interface Runtime {
 	retryIdentity?: boolean;
 }
 
-/** Opt in separately: never load alongside another provider of the four Task tools. */
+const taskNames = new Set(["TaskCreate", "TaskList", "TaskGet", "TaskUpdate"]);
+
+/** Inspect registrations, not installed packages or just the tools currently active for the model.
+ * At session_start all extension factories have run, regardless of the order in settings. */
+function conflictWarning(pi: ExtensionAPI): string | undefined {
+	const conflicts = [
+		...pi.getAllTools().filter((tool) => taskNames.has(tool.name)),
+		...pi.getCommands().filter((command) => /^tasks(?::\d+)?$/.test(command.name)),
+	];
+	if (!conflicts.length) return;
+	const legacy = conflicts.some(({ sourceInfo }) =>
+		/^npm:@tintinweb\/pi-tasks(?:@|$)/.test(sourceInfo?.source ?? "") ||
+		/(?:^|[/\\])pi-tasks[/\\]/.test(sourceInfo?.path ?? ""));
+	const names = [...new Set(conflicts.map(({ name }) => taskNames.has(name) ? name : "/tasks"))].join(", ");
+	const provider = legacy ? "@tintinweb/pi-tasks" : "another extension";
+	return `pi-worklist did not start: ${provider} already provides ${names}. ` +
+		"Your existing tasks are unchanged. In pi config, disable pi-worklist to keep your current provider, " +
+		`or disable ${legacy ? "@tintinweb/pi-tasks" : "the conflicting extension"} to switch. Then run /reload.`;
+}
+
 export default function worklistExtension(pi: ExtensionAPI): void {
 	let active: Runtime | undefined;
+	let registered = false;
 
 	function publish(runtime: Runtime): void {
 		if (active !== runtime) return;
@@ -72,10 +92,6 @@ export default function worklistExtension(pi: ExtensionAPI): void {
 		previous.store.close();
 	}
 
-	registerWorklistTools(pi, (ctx) => {
-		if (!active || active.sessionId !== ctx.sessionManager.getSessionId()) throw new Error("Worklist is not ready in this session.");
-		return active.tools;
-	});
 	pi.events.on("pi-worklist:request:v1", (data) => {
 		const request = data as { sessionId: string; respond: (summary: unknown) => void } | undefined;
 		if (!active || request?.sessionId !== active.sessionId || typeof request.respond !== "function") return;
@@ -88,6 +104,21 @@ export default function worklistExtension(pi: ExtensionAPI): void {
 	});
 	pi.on("session_start", async (_event, ctx) => {
 		stop();
+		// /new and /resume may reuse this extension's registrations. /reload creates a new
+		// factory, so a provider enabled or disabled in pi config gets a fresh decision.
+		if (!registered) {
+			const warning = conflictWarning(pi);
+			if (warning) {
+				if (ctx.hasUI) ctx.ui.notify(warning, "warning");
+				else console.error(warning);
+				return;
+			}
+			registerWorklistTools(pi, (caller) => {
+				if (!active || active.sessionId !== caller.sessionManager.getSessionId()) throw new Error("Worklist is not ready in this session.");
+				return active.tools;
+			});
+			registered = true;
+		}
 		const sessionId = ctx.sessionManager.getSessionId();
 		const store = new LocalWorklist(worklistPath(), sessionId, teamResolver(pi, sessionId));
 		const runtime: Runtime = {

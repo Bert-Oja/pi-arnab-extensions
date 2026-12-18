@@ -9,13 +9,14 @@ see [Companion plugin compatibility](../../docs/plugin-compatibility.md).
 | Extension | What it gives you | Team Console | Needed? |
 | --- | --- | --- | --- |
 | **Agentic Team** (`packages/agentic-team`) | Named, persistent agents; durable messages between them (`team_send_message`, `team_reply`, `team_broadcast`) | message chips with recipient names | yes, for teams |
+| [Worklist](../../packages/pi-worklist/README.md) | Personal tasks, team delegation, results and dependencies | open tasks per agent | included by default, recommended |
 | **Watch** (`packages/pi-watch`) | Durable watches: run a check, get notified, no tokens while idle | watches pill and list | recommended |
 | **Background Jobs** (`packages/pi-background-jobs`) | Long-running commands as jobs with bounded output | jobs pill and list | recommended |
 | **Compact At** (`packages/pi-compact-at`) | Compact at a token limit you choose, with a default (`/compact-at`) | limit in the context popover and bar, `/compact-at` | optional, inert until set |
 | **Team Console** (`packages/pi-team-console`) | Web UI for all agents: chat, board, status, phone friendly | | optional, recommended |
 | **Discord Remote** (`packages/discord-remote`) | The same remote chat over Discord | | optional alternative |
 | [`@tintinweb/pi-subagents`](https://github.com/tintinweb/pi-subagents) | Subagents inside one agent | running subagents list, waiting state | optional, encouraged |
-| [`@tintinweb/pi-tasks`](https://github.com/tintinweb/pi-tasks) | Task lists with dependencies | tasks pill and list | optional |
+| [`@tintinweb/pi-tasks`](https://github.com/tintinweb/pi-tasks) | Existing session-based task lists | open tasks and recent completions | legacy alternative to Worklist |
 | [`pi-web-access`](https://www.npmjs.com/package/pi-web-access) | Web search and page fetch tools | not integrated | optional |
 
 Provider-specific extras (subscription usage meters, for example) are recipes, not

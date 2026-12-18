@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -9,16 +9,23 @@ import { createEventBus } from "@earendil-works/pi-coding-agent";
 import worklistExtension from "../src/index.ts";
 import type { Registration, Resolution } from "../src/identity.ts";
 
-function instance(id: string) {
+function instance(id: string, hasUI = true) {
 	const events = createEventBus();
 	const tools = new Map<string, ToolDefinition>();
 	const lifecycle = new Map<string, (event: object, context: unknown) => Promise<void>>();
 	const notices: string[] = [];
-	const ctx = { sessionManager: { getSessionId: () => id } } as Parameters<ToolDefinition["execute"]>[4];
+	const warnings: string[] = [];
+	const commands: string[] = [];
+	const ctx = {
+		sessionManager: { getSessionId: () => id }, hasUI,
+		ui: { notify(message: string, level: string) { assert.equal(level, "warning"); warnings.push(message); } },
+	} as unknown as Parameters<ToolDefinition["execute"]>[4];
 	worklistExtension({
 		events,
-		registerCommand() {},
-		registerTool(tool: ToolDefinition) { tools.set(tool.name, tool); },
+		getAllTools: () => [...tools.values()],
+		getCommands: () => commands.map((name) => ({ name })),
+		registerCommand(name: string) { commands.push(name); },
+		registerTool(tool: ToolDefinition) { assert.ok(!tools.has(tool.name)); tools.set(tool.name, tool); },
 		on(event: string, handler: (event: object, context: unknown) => Promise<void>) { lifecycle.set(event, handler); },
 		sendMessage(message: { content: string; customType: string }, options: object) {
 			assert.equal(message.customType, "worklist-notification");
@@ -27,7 +34,7 @@ function instance(id: string) {
 		},
 	} as unknown as ExtensionAPI);
 	return {
-		events, notices,
+		events, notices, tools, commands, warnings,
 		start: () => lifecycle.get("session_start")!({}, ctx),
 		stop: () => lifecycle.get("session_shutdown")!({}, ctx),
 		async call(name: string, params: object) {
@@ -44,6 +51,46 @@ function instance(id: string) {
 	};
 }
 
+test("a loaded provider keeps every task name and the Console; Worklist never opens storage or starts delivery", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "worklist-conflicts-"));
+	const prior = process.env.PI_WORKLIST_DIR;
+	process.env.PI_WORKLIST_DIR = dir;
+	t.after(async () => {
+		if (prior === undefined) delete process.env.PI_WORKLIST_DIR;
+		else process.env.PI_WORKLIST_DIR = prior;
+		await rm(dir, { recursive: true, force: true });
+	});
+	const timer = t.mock.method(globalThis, "setInterval");
+	for (const name of ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "tasks", "tasks:1"]) {
+		const app = instance("private-session");
+		const legacy = name === "TaskCreate";
+		const existing = { name, sourceInfo: { source: legacy ? "npm:@tintinweb/pi-tasks" : "other" } } as unknown as ToolDefinition;
+		if (name.startsWith("Task")) app.tools.set(name, existing);
+		else app.commands.push(name);
+		let lookups = 0;
+		app.events.on("pi-agentic-team:resolve:v1", () => { lookups++; });
+		await app.start();
+		app.events.emit("pi-agentic-team:identity-changed:v1", { sessionId: "private-session" });
+		assert.equal(app.summary(), undefined);
+		assert.equal(lookups, 0);
+		assert.equal(app.tools.size + app.commands.length, 1);
+		if (app.tools.size) assert.equal(app.tools.get(name), existing);
+		assert.equal(app.warnings.length, 1);
+		assert.match(app.warnings[0]!, /pi config.*\/reload/);
+		assert.ok(app.warnings[0]!.includes(name.startsWith("Task") ? name : "/tasks"));
+		if (legacy) assert.match(app.warnings[0]!, /@tintinweb\/pi-tasks/);
+		await app.stop();
+	}
+	const log = t.mock.method(console, "error", () => undefined);
+	const headless = instance("headless", false);
+	headless.commands.push("tasks");
+	await headless.start();
+	assert.equal(log.mock.callCount(), 1);
+	assert.equal(timer.mock.callCount(), 0);
+	assert.deepEqual(await readdir(dir), []);
+	await headless.stop();
+});
+
 test("registered-after-start sessions receive delegated work, show open-only summaries and resume without replay", async (t) => {
 	const dir = await mkdtemp(join(tmpdir(), "worklist-extension-"));
 	const prior = process.env.PI_WORKLIST_DIR;
@@ -56,7 +103,11 @@ test("registered-after-start sessions receive delegated work, show open-only sum
 		else process.env.PI_WORKLIST_DIR = prior;
 		await rm(dir, { recursive: true, force: true });
 	});
+	assert.equal(a.tools.size, 0, "registration waits for other factories");
+	a.commands.push("other");
 	await a.start(); await b.start();
+	assert.equal(a.tools.size, 4);
+	assert.deepEqual(a.commands, ["other", "tasks"]);
 	assert.deepEqual(a.summary(), { open: 0, items: [] });
 	assert.equal(a.summary("other"), undefined);
 	await b.call("TaskCreate", { subject: "Started solo" });
@@ -85,6 +136,8 @@ test("registered-after-start sessions receive delegated work, show open-only sum
 	await b.stop();
 	assert.equal(b.summary(), undefined);
 	await b.start();
+	assert.deepEqual(b.commands, ["tasks"], "a reused runtime does not register twice");
+	assert.deepEqual(b.warnings, []);
 	await tick();
 	assert.equal(b.notices.length, 1);
 	await b.call("TaskUpdate", { taskId: 2, status: "completed", result: "Checks passed" });

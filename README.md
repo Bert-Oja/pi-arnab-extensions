@@ -10,7 +10,7 @@ Give an agent a standing role as team lead and a goal to work toward. The lead w
 
 ## Get started
 
-With Pi already set up, install the default extensions:
+With Pi and Node.js 22.19 or newer, install the default extensions:
 
 ```bash
 pi install git:github.com/hirak99/pi-arnab-extensions@main
@@ -30,6 +30,12 @@ Start Pi in your first agent's working directory and ask it to register with a n
 
 > Register as Build Lead in the engineering team. Coordinate changes to the build and ask me before releasing.
 
+[Worklist](packages/pi-worklist/README.md) is included by default and is the recommended way to track and delegate work. Start with `/tasks` for your own open list. Once teammates are registered, try asking the lead:
+
+> Assign the Linux and macOS checks to separate teammates. Review the release once both checks pass.
+
+Already using `pi-tasks`? Worklist warns and leaves it in charge. Team Console still supports its session files. See [choosing a task provider](docs/installation.md#choose-a-task-provider).
+
 Follow the [first-agent recipe](recipes/getting-started/README.md) to add more agents, or ask your agent to read it and walk you through it. Team members on the same machine need the same team state directory. The [installation guide](docs/installation.md) explains local installs and how to enable the optional web or Discord interface. Review extensions before installing them: they run with Pi's operating-system permissions.
 
 ## What's included
@@ -37,6 +43,7 @@ Follow the [first-agent recipe](recipes/getting-started/README.md) to add more a
 | Extension | Use it to |
 | --- | --- |
 | [Agentic Team](packages/agentic-team/README.md) | Register agents, discover teammates, and send direct messages, threaded replies, or broadcasts. |
+| [Worklist](packages/pi-worklist/README.md) | Track personal tasks, delegate to teammates, and get notified when dependencies clear. |
 | [Background Jobs](packages/pi-background-jobs/README.md) | Run a command without keeping the agent in a tool call. |
 | [Watch](packages/pi-watch/README.md) | Notify an agent when an external condition changes. |
 | [Compact At](packages/pi-compact-at/README.md) | Set a context compaction target; does nothing until you set a limit. |

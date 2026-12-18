@@ -1,29 +1,40 @@
 # pi-worklist
 
-Give Pi a personal list of open tasks. Add [agentic-team](../agentic-team/README.md)
-to delegate work by team UUID, or [Team Console](../pi-team-console/README.md)
-to see open work next to an agent. Both integrations are optional.
+Worklist is included in the [default installation](../../docs/installation.md)
+and is the recommended task system for teams. Use `/tasks` for your own open
+work without registering. With [Agentic Team](../agentic-team/README.md), you
+can delegate to a teammate and receive their result. The optional
+[Team Console](../pi-team-console/README.md) shows open work next to each agent.
+
+## Already using pi-tasks?
+
+If another provider has registered `TaskCreate`, `TaskList`, `TaskGet`,
+`TaskUpdate` or `/tasks` at startup, Worklist warns and stays off. It doesn't
+open its database or deliver notifications. Your existing provider keeps working.
+[Choose which provider to keep](../../docs/installation.md#choose-a-task-provider).
+Switching doesn't import or change `pi-tasks` files.
 
 ## Try it separately
 
-Worklist is **opt-in**. It provides the same four tool names and `/tasks` as
-`pi-tasks`. Don't enable both providers in one Pi runtime. Worklist doesn't
-import or change existing `pi-tasks` files.
-
-From the repository root, after `npm install`, use Node 22.19 or newer and a
-fresh directory to try it without loading your other extensions:
+From the repository root, after `npm install`, use Node.js 22.19 or newer and a
+fresh directory to try Worklist without loading your other extensions:
 
 ```bash
 PI_WORKLIST_DIR="$(mktemp -d)" pi --no-extensions -e ./packages/pi-worklist/src/index.ts
 ```
 
-Ask Pi to create a task and use `/tasks` to see what's open. By default, the
+For regular use, omit the temporary directory. By default, the
 database is `worklist.db` under `~/.pi/agent/pi-worklist` (or the `pi-worklist`
 subdirectory of `PI_CODING_AGENT_DIR`). Set `PI_WORKLIST_DIR` to pick a different
 location. Sessions sharing that directory share a task sequence and can read
 one another's work. Use separate directories for unrelated worklists.
 
 ## Working with tasks
+
+For example, ask your lead to assign two checks to teammates and create a review
+blocked by both. The lead gets notified when both checks are complete. To see
+open tasks you created, including delegated ones, use
+`TaskList({createdBy: "self", assignee: "all"})`.
 
 - `TaskCreate` needs just a `subject`. Add a description, an `assignee` (one
   registered team UUID), or a `blockedBy` list of earlier task IDs as needed.

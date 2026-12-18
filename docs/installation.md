@@ -1,15 +1,17 @@
 # Install and run the extensions
 
-Start with a working Pi install. To load Agentic Team, Watch, Background Jobs,
-and Compact At, install the Git package:
+Start with Pi and Node.js 22.19 or newer. To load Agentic Team, Worklist, Watch,
+Background Jobs and Compact At, install the Git package:
 
 ```bash
 pi install git:github.com/hirak99/pi-arnab-extensions@main
 ```
 
-If you have a checkout instead, use its absolute path:
+If you have a checkout instead, install its dependencies and use its absolute path:
 
 ```bash
+cd /path/to/pi-arnab-extensions
+npm install
 pi install /path/to/pi-arnab-extensions
 ```
 
@@ -30,6 +32,29 @@ in `~/.pi/agent/settings.json` (replace the path, and keep your other settings):
 Review the package before enabling it. Extensions execute with Pi's OS
 permissions; neither the team registry nor a console user's access grants
 sandbox a Pi process.
+
+## Choose a task provider
+
+[Worklist](../packages/pi-worklist/README.md) is included by default. It works
+on its own and is the recommended provider for delegating work between agents.
+`/tasks` shows your own list, but sessions sharing the same local database can
+read each other's tasks. Use separate `PI_WORKLIST_DIR` directories to keep
+unrelated work apart. A package filter like the one above loads only the
+extensions you list.
+
+If `pi-tasks` or another extension already provides a Worklist tool or `/tasks`
+at startup, Worklist warns and stays off. An installed but disabled package
+is not a conflict. To choose a provider, run `pi config` in a terminal
+(`pi config --local` for project overrides):
+
+- **Keep `pi-tasks`:** disable the suite's `packages/pi-worklist/src/index.ts`
+  to stop the warning. Team Console still reads `pi-tasks` session files.
+- **Switch to Worklist:** disable `@tintinweb/pi-tasks` and leave Worklist enabled.
+  Worklist does not import or modify old task files. Note any outstanding work
+  before switching; old task numbers do not identify the same work in Worklist.
+
+Run `/reload` in each affected idle session and check `/tasks`. To switch back,
+reverse the selection and reload. The two providers keep separate stores.
 
 ## Run the first agent
 
