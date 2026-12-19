@@ -96,15 +96,18 @@ function groupSection(group, index, selectedGroup) {
 		const open = groupExpansion.isOpen(id);
 		const target = `team-group-rows-${index}`;
 		const count = open ? "" : `${rows.length}${leadRow || pinnedLead ? " more" : ""} ${rows.length === 1 ? "agent" : "agents"}`;
-		const reviewLabel = !open && reviews > 0 ? `${reviews} open ${reviews === 1 ? "review" : "reviews"}` : "";
-		const highlightLabel = !open && highlights > 0 ? `${highlights} ${highlights === 1 ? "highlight" : "highlights"}` : "";
+		// Peers only: the lead's own card already shows the lead's flag. The chips stay when the group is open, so
+		// the header says where to look without a scroll.
+		const reviewLabel = reviews > 0 ? `${reviews} open ${reviews === 1 ? "review" : "reviews"}` : "";
+		const highlightLabel = highlights > 0 ? `${highlights} ${highlights === 1 ? "highlight" : "highlights"}` : "";
 		const badges = (reviewLabel ? `<span class="chip flag" title="${reviewLabel}">⚑ ${reviews}</span>` : "") +
 			(highlightLabel ? `<span class="chip star" title="${highlightLabel}">★ ${highlights}</span>` : "");
+		const attention = reviews > 0 ? " attn-flag" : highlights > 0 ? " attn-star" : "";
 		const accessibleName = [name, count, reviewLabel, highlightLabel].filter(Boolean).join(", ");
-		heading = `<button type="button" class="team-group-toggle${id === selectedGroup ? " contains-selection" : ""}" data-group-toggle="${groupId}" aria-expanded="${open}" aria-controls="${target}" aria-label="${esc(accessibleName)}">
+		heading = `<button type="button" class="team-group-toggle${attention}${id === selectedGroup ? " contains-selection" : ""}" data-group-toggle="${groupId}" aria-expanded="${open}" aria-controls="${target}" aria-label="${esc(accessibleName)}">
 			<span class="team-group-chevron" aria-hidden="true">${open ? "▾" : "▸"}</span>
 			<span class="team-group-title" title="${title}">${title}</span>
-			${count ? `<span class="team-group-meta${badges ? " has-attention" : ""}" aria-hidden="true"><span class="team-group-count" title="${count}">${count}</span><span class="team-group-count-short" title="${count}">+${rows.length}</span>${badges}</span>` : ""}
+			${count || badges ? `<span class="team-group-meta${badges ? " has-attention" : ""}" aria-hidden="true">${count ? `<span class="team-group-count" title="${count}">${count}</span><span class="team-group-count-short" title="${count}">+${rows.length}</span>` : ""}${badges}</span>` : ""}
 		</button>`;
 		peers = `<div class="team-group-rows" id="${target}"${open ? "" : " hidden"}>${open ? rows.map((a) => row(a)).join("") : ""}</div>`;
 	}
