@@ -4,6 +4,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -66,6 +67,40 @@ class ClaudeTests(unittest.TestCase):
         finally:
             path.unlink()
         self.assertEqual(len(json.loads(done.stdout)["meters"]), 3)
+
+
+class ClaudeIsolationTests(unittest.TestCase):
+    def run_usage(self, config: Path, inspect):
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen["command"], seen["env"] = command, kwargs["env"]
+            seen["during"] = inspect(Path(kwargs["env"]["CLAUDE_CONFIG_DIR"])) if "CLAUDE_CONFIG_DIR" in kwargs["env"] else None
+            return subprocess.CompletedProcess(command, 0, stdout=CLAUDE_TEXT)
+
+        env = {"CLAUDE_CONFIG_DIR": str(config), "ANTHROPIC_API_KEY": "kept-out-by-main"}
+        return claude.usage_text(env, fake_run), seen
+
+    def test_only_the_login_is_linked_and_the_directory_is_removed(self):
+        with tempfile.TemporaryDirectory() as root:
+            config = Path(root)
+            (config / ".credentials.json").write_text("not-read")
+            (config / "projects").mkdir()
+            (config / "projects" / "session.jsonl").write_text("not-linked")
+            text, seen = self.run_usage(config, lambda d: ([p.name for p in d.iterdir()], (d / ".credentials.json").readlink()))
+            scratch = Path(seen["env"]["CLAUDE_CONFIG_DIR"])
+            self.assertEqual(text, CLAUDE_TEXT)
+            self.assertEqual(seen["command"], ["claude", "-p", "/usage", "--no-session-persistence"])
+            self.assertEqual(seen["during"], ([".credentials.json"], config / ".credentials.json"))
+            self.assertNotEqual(scratch, config)
+            self.assertFalse(scratch.exists())
+            self.assertEqual((config / ".credentials.json").read_text(), "not-read")
+
+    def test_without_a_credentials_file_the_normal_directory_is_used(self):
+        with tempfile.TemporaryDirectory() as root:
+            _, seen = self.run_usage(Path(root), lambda d: None)
+            self.assertEqual(seen["env"]["CLAUDE_CONFIG_DIR"], root)
+            self.assertEqual(list(Path(root).iterdir()), [])
 
 
 KIMI_JSON = {"usages": {"limit_5h": {"used_ratio": 0.25, "reset_time": "2026-12-03T03:30:00Z"}, "limit_7d": {"used_ratio": 0.5, "reset_time": "2026-12-06T01:00:00Z"}}}

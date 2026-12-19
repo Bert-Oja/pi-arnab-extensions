@@ -14,7 +14,9 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 WINDOWS = {"5h": timedelta(hours=5), "7d": timedelta(days=7)}
 # (id, label, window, regex). Group 1 is the percent used, group 2 the reset time (UTC) when shown.
@@ -69,13 +71,36 @@ def meters(text: str, now: datetime) -> dict:
     return {"meters": found[:4]}
 
 
+def usage_text(env: dict[str, str], run=subprocess.run) -> str:
+    """Runs `claude -p /usage` against a config directory that holds only the login.
+
+    Claude Code scans its whole config directory at startup, and `projects/` there grows with every
+    session; on a busy account that turns a check that needs seconds into one that times out. So link just
+    `.credentials.json` into a temporary directory and point `CLAUDE_CONFIG_DIR` at it. The file is
+    linked, never read or copied. Where the login is not a file (for example the macOS keychain), the
+    normal config directory is used as before.
+    """
+    command = ["claude", "-p", "/usage", "--no-session-persistence"]
+    credentials = Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / ".credentials.json"
+    if not credentials.is_file():
+        return run(command, cwd="/tmp", capture_output=True, text=True, timeout=120, env=env).stdout
+    with tempfile.TemporaryDirectory(prefix="claude-usage-") as scratch:
+        link = Path(scratch) / ".credentials.json"
+        link.symlink_to(credentials)
+        text = run(command, cwd="/tmp", capture_output=True, text=True, timeout=120, env={**env, "CLAUDE_CONFIG_DIR": scratch}).stdout
+        if not link.is_symlink():
+            # Claude replaced the link, which it does when it renews the login; that copy is deleted with the directory.
+            print("claude-usage-meters: the login was renewed in a temporary directory; run `claude` once if it asks you to sign in again", file=sys.stderr)
+        return text
+
+
 def main(argv: list[str]) -> None:
     if len(argv) == 3 and argv[1] == "--input":
         text = open(argv[2], encoding="utf-8").read()
     elif len(argv) == 1:
         # Use the stored subscription login, never an API key or endpoint inherited from the environment.
         env = {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}
-        text = subprocess.run(["claude", "-p", "/usage"], cwd="/tmp", capture_output=True, text=True, timeout=120, env=env).stdout
+        text = usage_text(env)
     else:
         raise SystemExit("usage: claude-usage-meters.py [--input FILE]")
     json.dump(meters(text, datetime.now(UTC)), sys.stdout)

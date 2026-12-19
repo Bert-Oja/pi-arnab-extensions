@@ -27,6 +27,11 @@ with `systemctl --user reload pi-team-console` or `kill -HUP`:
 }
 ```
 
+- **Large Claude history:** `claude -p /usage` scans its whole config directory when it starts, and
+  `projects/` there grows with every session, so on a busy account the check can take most of a
+  minute. The Claude script links only `.credentials.json` into a temporary config directory for the
+  call, removes it afterwards, and never reads or copies the file. If your login is in the macOS
+  keychain instead of that file, it uses the normal directory.
 - **Fragile by nature:** neither source is a documented public API. If a provider changes
   its wording or JSON, the script fails and the chip keeps its last numbers, dimmed and
   marked stale; fix the parsing in the script.
