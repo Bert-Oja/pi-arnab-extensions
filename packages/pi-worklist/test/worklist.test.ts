@@ -95,6 +95,86 @@ test("Console uses the recorded legacy update, not the migration time", async (t
 	assert.deepEqual(owner.summary().details, [{ id: String(id), createdAt, updatedAt, creator, creatorInferred: true }]);
 });
 
+test("anyone may change prerequisites of open work; the waiting and blocking assignees hear once and the actor never does", async (t) => {
+	const { session } = fixture(t);
+	const a = session("alpha"), b = session("bravo"), c = session("charlie");
+	await a.create({ subject: "A one" });
+	await a.create({ subject: "A two" });
+	await b.create({ subject: "Waiting" });
+	await c.create({ subject: "C one" });
+	await notices(a); await notices(b); await notices(c);
+
+	// A third agent adds two prerequisites: the waiting assignee hears once, the blocker (the actor) not at all.
+	await a.update({ taskId: 3, addBlockedBy: [1, 2] });
+	const added = await notices(b);
+	assert.equal(added.length, 1);
+	assert.match(added[0]!, /Another session changed the prerequisites of T#3.*Added: T#1 — A one; T#2 — A two\..*Blocked by T#1, T#2/s);
+	assert.deepEqual([await notices(a), await notices(c)], [[], []]);
+	assert.deepEqual((await b.get(3)).blockedBy, [1, 2]);
+
+	// A bystander adds a third: the waiting assignee hears; the owners of T#1 and T#2 are not part of this change.
+	await c.update({ taskId: 3, addBlockedBy: [4] });
+	assert.equal((await notices(b)).length, 1);
+	assert.deepEqual([await notices(a), await notices(c)], [[], []]);
+	// The prerequisite's own assignee hears when work waits on it and when it stops.
+	await b.update({ taskId: 3, removeBlockedBy: [1] });
+	const removed = await notices(a);
+	assert.equal(removed.length, 1);
+	assert.match(removed[0]!, /Another session removed T#1 — A one from the prerequisites of T#3/);
+	assert.doesNotMatch(removed[0]!, /T#2/);
+	assert.deepEqual(await notices(b), [], "the actor is silent");
+	const made = await b.create({ subject: "Needs C", blockedBy: [4] });
+	const created = await notices(c);
+	assert.equal(created.length, 1);
+	assert.match(created[0]!, new RegExp(`Another session made T#${made.id} — Needs C wait on your T#4`));
+	assert.deepEqual(await notices(b), []);
+
+	// One person who is both waiting and blocking hears once, without a second paragraph.
+	await b.create({ subject: "B base" });
+	await b.create({ subject: "B top" });
+	await notices(b);
+	await c.update({ taskId: 7, addBlockedBy: [6] });
+	const both = await notices(b);
+	assert.equal(both.length, 1);
+	assert.doesNotMatch(both[0]!, /wait on your/);
+	// Nobody hears about work the actor owns on both sides.
+	await a.create({ subject: "A base" });
+	await a.update({ taskId: 8, addBlockedBy: [1] });
+	await a.create({ subject: "A top", blockedBy: [8] });
+	assert.deepEqual([await notices(a), await notices(b), await notices(c)], [[], [], []]);
+
+	// Clearing the last prerequisite for someone else says so, in the same notice; closed work and mixed edits are refused.
+	await c.create({ subject: "C waits", blockedBy: [2] });
+	await notices(a);
+	await notices(c);
+	await a.update({ taskId: 10, removeBlockedBy: [2] });
+	const ready = await notices(c);
+	assert.equal(ready.length, 1);
+	assert.match(ready[0]!, /Removed: T#2.*\n\nT#10 — C waits is ready/s);
+	assert.deepEqual(await notices(a), []);
+	await c.update({ taskId: 10, status: "completed" });
+	await assert.rejects(a.update({ taskId: 10, addBlockedBy: [1] }), /Only the assignee/);
+	await assert.rejects(a.update({ taskId: 3, addBlockedBy: [1], assignee: "self" }), /separately/);
+	await assert.rejects(a.update({ taskId: 3, addBlockedBy: [1], description: "x" }), /separately/);
+	await assert.rejects(a.update({ taskId: 3, status: "completed" }), /separately/);
+	assert.deepEqual((await b.get(3)).blockedBy, [2, 4]);
+});
+
+test("prerequisite notices name registered agents and skip the one who made the change", async (t) => {
+	const { session, register } = fixture(t);
+	const lead = register("secret-lead", "Lead"), worker = register("secret-worker", "Reviewer"), peer = register("secret-peer", "Planner");
+	const a = session(lead.sessionId, true), b = session(worker.sessionId, true), c = session(peer.sessionId, true);
+	await Promise.all([a.refreshIdentity(), b.refreshIdentity(), c.refreshIdentity()]);
+	await a.create({ subject: "Plan", assignee: peer.agentId });
+	await a.create({ subject: "Review", assignee: worker.agentId });
+	await notices(a); await notices(b); await notices(c);
+	await a.update({ taskId: 2, addBlockedBy: [1] });
+	assert.match((await notices(b))[0]!, /Lead changed the prerequisites of T#2.*Added: T#1 — Plan/);
+	assert.match((await notices(c))[0]!, /Lead made T#2 — Review wait on your T#1 — Plan/);
+	assert.deepEqual(await notices(a), []);
+	assert.doesNotMatch(JSON.stringify(await b.get(2, true)), /secret-/);
+});
+
 test("standalone default lists and Console snapshots are personal/open; closed history survives reopen and resume", async (t) => {
 	const { session } = fixture(t);
 	const alice = session("private-a"), bob = session("private-b");
@@ -226,7 +306,7 @@ test("dependencies are atomic, derived and cross-agent; only the last completed 
 	await a.update({ taskId: 1, status: "completed" });
 	assert.match((await notices(b))[0]!, /ready/);
 	await b.create({ subject: "Already ready", blockedBy: [1] });
-	assert.match((await notices(b))[0]!, /ready/);
+	assert.deepEqual(await notices(b), [], "the agent who attached a finished prerequisite to its own task needs no notice");
 	await b.update({ taskId: 4, addBlockedBy: [1] });
 	assert.deepEqual(await notices(b), []);
 	await b.update({ taskId: 4, addBlockedBy: [3] });

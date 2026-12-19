@@ -92,8 +92,9 @@ export class ChangeSet {
 		this.record(id, "created", { subject: current.subject, assigneeKey: assignee.key, assigneeName: assignee.name,
 			assigneeSession: assignee.session, status: "pending", blockedBy: added });
 		this.notices.assignment(current, undefined, blockers);
+		if (added.length) this.notices.dependencies(current, added.map((other) => task(this.db, other)), [], blockers, false);
 		if (blockers.length) this.record(id, "blocked", { unresolvedBlockers: blockers });
-		else if (added.length) this.notices.ready(current);
+		else if (added.length && current.assignee !== this.actor.key) this.notices.ready(current);
 		return this.finish(id);
 	}
 	update(options: UpdateOptions): Change {
@@ -101,8 +102,13 @@ export class ChangeSet {
 		const previous = task(this.db, id);
 		const fields = Object.keys(options).filter((key) => key !== "taskId");
 		if (!fields.length) throw new Error("Supply a field to update.");
-		if (previous.assignee !== this.actor.key && (fields.some((key) => key !== "assignee") || !open(previous.status))) {
-			throw new Error(`Only the assignee can edit T#${id}. Reassign open work separately first.`);
+		if (previous.assignee !== this.actor.key) {
+			// Anyone may reassign open work, or change which tasks it waits on. Both are told to its assignee, and neither is combined with the other.
+			const reassignOnly = fields.every((key) => key === "assignee");
+			const dependenciesOnly = fields.every((key) => key === "addBlockedBy" || key === "removeBlockedBy");
+			if (!open(previous.status) || !(reassignOnly || dependenciesOnly)) {
+				throw new Error(`Only the assignee can edit T#${id}. Reassign open work or change its prerequisites separately first.`);
+			}
 		}
 		const nextStatus = options.status ?? previous.status;
 		const changing = previous.status !== nextStatus;
@@ -120,6 +126,7 @@ export class ChangeSet {
 		const before = unresolved(this.db, id);
 		const { added, removed } = changeLinks(this.db, id, options.addBlockedBy, options.removeBlockedBy);
 		if (added.length || removed.length) this.record(id, "dependencies", { added, removed });
+		const changedLinks = { added: added.map((other) => task(this.db, other)), removed: removed.map((other) => task(this.db, other)) };
 		const newSubject = options.subject === undefined ? previous.subject : subject(options.subject);
 		const description = options.description ?? previous.description;
 		if (newSubject !== previous.subject || description !== previous.description) {
@@ -144,10 +151,12 @@ export class ChangeSet {
 		if (open(nextStatus)) {
 			const after = unresolved(this.db, id);
 			this.notices.assignment(current, previous.assignee, after);
+			if (added.length || removed.length) this.notices.dependencies(current, changedLinks.added, changedLinks.removed, after, true);
 			if ((reopening || !before.length) && after.length) this.record(id, "blocked", { unresolvedBlockers: after });
 			if (!after.length && (before.length || added.length)) {
 				if (before.length) this.record(id, "unblocked");
-				this.notices.ready(current);
+				// The assignee who just cleared the last prerequisite already knows.
+				if (current.assignee !== this.actor.key) this.notices.ready(current);
 			}
 		}
 		if (changing && (closing || reopening)) this.propagate(current, previous.status);

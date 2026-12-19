@@ -143,7 +143,7 @@ export function registerWorklistTools(pi: ExtensionAPI, getWorklist: (ctx: Exten
 	pi.registerTool({
 		name: "TaskCreate",
 		label: "Create task",
-		description: 'Create a pending task. Assignee defaults to "self"; assigning to another agent notifies them and can wake an idle session.',
+		description: 'Create a pending task. Assignee defaults to "self"; assigning to another agent, or making your task wait on theirs, notifies them and can wake an idle session.',
 		parameters: createParams,
 		prepareArguments: beforeCoercion(createOptions),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
@@ -185,7 +185,7 @@ export function registerWorklistTools(pi: ExtensionAPI, getWorklist: (ctx: Exten
 	pi.registerTool({
 		name: "TaskUpdate",
 		label: "Update task",
-		description: "Patch supplied fields without calling TaskGet first. Assigning to another agent notifies them and can wake an idle session. Include a nonempty result to complete or cancel delegated work.",
+		description: "Patch supplied fields without calling TaskGet first. Assigning to another agent notifies them and can wake an idle session. Any agent may add or remove prerequisites (addBlockedBy/removeBlockedBy) on an open task; the task's assignee and the assignees of its open prerequisites are notified, which can wake them. Other edits are assignee-only. Include a nonempty result to complete or cancel delegated work.",
 		parameters: updateParams,
 		prepareArguments: beforeCoercion(updateOptions),
 		async execute(_id, params, _signal, _onUpdate, ctx) {

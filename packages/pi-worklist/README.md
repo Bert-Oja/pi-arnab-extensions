@@ -42,14 +42,16 @@ open tasks you created, including delegated ones, use
   or filter by a list of team UUIDs. `createdBy` accepts the same filters. Use
   `status: "blocked"` to find blocked work, or `query` to search subjects and
   descriptions with a case-insensitive regular expression.
-- `TaskUpdate` changes just the fields you supply. An open task can be reassigned;
-  only its assignee can edit it. Completing or cancelling delegated work requires
+- `TaskUpdate` changes just the fields you supply. Only a task's assignee can edit
+  it, with two exceptions that anyone may do on open work, one at a time: reassign it,
+  or add and remove prerequisites (`addBlockedBy`, `removeBlockedBy`). Completing or cancelling delegated work requires
   a `result` for the creator. For your own work the result is optional.
 - `TaskGet` retrieves a task by ID (for example `T#345`), even after it leaves
   the open list. Set `history: true` to see transitions. Use `TaskList` with
   `status: "completed"`, `"cancelled"`, or `"all"` to search older work.
 
 Assignments, outcomes and dependency changes can notify an agent and wake an
-idle session. Notifications wait in the shared database until a recipient runs
+idle session. A prerequisite change notifies the assignee of the waiting task and
+the assignee of each open prerequisite, once each, and never the agent who made it. Notifications wait in the shared database until a recipient runs
 Worklist. See the [notification rules](src/notifications.ts) and the
 [design decision](../../docs/adr/0001-pi-worklist.md).

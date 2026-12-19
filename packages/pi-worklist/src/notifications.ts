@@ -5,6 +5,7 @@ import { currentOwner, type Owner } from "./identity.ts";
 import type { Status } from "./api.ts";
 
 interface Task { id: number; subject: string; creator: string; assignee: string; status: Status; result: string | null }
+const open = (status: Status) => status === "pending" || status === "in_progress";
 const title = (task: Task) => `T#${task.id} — ${task.subject}`;
 const blockers = (ids: number[]) => ids.length ? ` Blocked by ${ids.map((id) => `T#${id}`).join(", ")}.` : "";
 
@@ -15,7 +16,10 @@ const blockers = (ids: number[]) => ids.length ? ` Blocked by ${ids.map((id) => 
  * - An open dependent becomes ready only after its LAST blocker clears. Attaching an already
  *   completed prerequisite to a ready task also signals readiness. A later reopen can block it again.
  * - Cancellation is NOT completion: inform affected owners, do not unblock or cascade cancellation.
- * - Readiness is for the current assignee, even when they caused it. Coalesce per recipient per change.
+ * - Readiness is for the current assignee, unless they made the change themselves. Coalesce per recipient per change.
+ * - Anyone may add or remove prerequisites of an open task. Its assignee learns who changed what, and the assignee
+ *   of each open prerequisite learns that work now waits on it (or no longer does). The actor is never notified, and a
+ *   person who is both gets one message.
  */
 export class Notifications {
 	private readonly pending = new Map<string, string[]>();
@@ -37,6 +41,25 @@ export class Notifications {
 	closed(task: Task): void {
 		if (task.creator !== task.assignee) this.add(task.creator,
 			`${this.actor.name ?? "Another session"} ${task.status} ${title(task)}.\n${task.result}`);
+	}
+	/** `waiting` is false when the task is new: its assignee is already told by the assignment notice. */
+	dependencies(task: Task, added: Task[], removed: Task[], unresolved: number[], waiting: boolean): void {
+		const who = this.actor.name ?? "Another session";
+		const list = (items: Task[]) => items.map(title).join("; ");
+		if (waiting && task.assignee !== this.actor.key) {
+			const lines = [`${who} changed the prerequisites of ${title(task)}.`];
+			if (added.length) lines.push(`Added: ${list(added)}.`);
+			if (removed.length) lines.push(`Removed: ${list(removed)}.`);
+			this.add(task.assignee, `${lines.join(" ")}${blockers(unresolved)}`);
+		}
+		const owners = new Map<string, string[]>();
+		const note = (prerequisite: Task, text: string) => {
+			if (!open(prerequisite.status) || prerequisite.assignee === this.actor.key || prerequisite.assignee === task.assignee) return;
+			owners.set(prerequisite.assignee, [...(owners.get(prerequisite.assignee) ?? []), text]);
+		};
+		for (const item of added) note(item, `${who} made ${title(task)} wait on your ${title(item)}.`);
+		for (const item of removed) note(item, `${who} removed ${title(item)} from the prerequisites of ${title(task)}. It no longer waits on your work.`);
+		for (const [recipient, parts] of owners) this.add(recipient, parts.join("\n"));
 	}
 	ready(task: Task): void { this.add(task.assignee, `${title(task)} is ready. No unresolved prerequisites remain.`); }
 	prerequisite(task: Task, prerequisite: Task, cancelled: boolean): void {

@@ -112,8 +112,13 @@ Reopen by setting an open status; preserve prior outcomes in history.
 Only the current assignee edits the task. Anyone can assign a new task or
 reassign an open task. Evaluate rights **before** applying the patch: a
 non-owner can take ownership but cannot also edit or complete the task in that
-same call. A stale update must not overwrite unrelated fields or bypass an
-intervening reassignment.
+same call. Anyone may also add or remove prerequisites of an open task, because
+coordination needs one agent to say that its work comes first (see
+[Dependencies and notifications](#dependencies-and-notifications)). That is the
+only edit open to a non-owner besides reassignment, it is never combined with
+reassignment or another field, and `blocks` is not an input: the edit always
+goes on the waiting task. A stale update must not overwrite unrelated fields or
+bypass an intervening reassignment.
 
 To complete or cancel a delegated task, include a nonempty `result` describing
 the outcome or reason. It is optional for personal work. Compare the creator
@@ -136,7 +141,8 @@ Resolving a dependency does not start work automatically.
 | Reassign open work | New and previous assignees, excluding the actor. |
 | Complete or cancel delegated work | Creator, with the result. |
 | Last unresolved prerequisite completes | Current assignee of each newly ready open task. |
-| Attach an already completed prerequisite | Current assignee immediately if all prerequisites are satisfied. |
+| Attach an already completed prerequisite | Current assignee immediately if all prerequisites are satisfied, unless they attached it. |
+| Prerequisites added or removed on an open task (create or update) | The task's assignee, naming the actor and the change; and the assignee of each open prerequisite, saying work now waits on it or no longer does. Never the actor; one message per person, even if they are both. |
 | A prerequisite is cancelled | Assignee of each affected open task. Cancellation does not satisfy the prerequisite or cascade cancellation. |
 | A prerequisite reopens and blocks work again | Current assignee of each newly blocked open task. |
 
