@@ -61,6 +61,40 @@ test("Console totals partition all open tasks, including blocked work beyond the
 	assert.deepEqual(owner.summary().breakdown, { inProgress: 2, pending: 20, blocked: 0 });
 });
 
+test("Console details show current open prerequisites and bound private metadata", async (t) => {
+	const { register, session } = fixture(t);
+	const a = register("private-viewed", "Viewed"), b = register("private-peer", "Peer");
+	const viewed = session(a.sessionId, true), peer = session(b.sessionId, true);
+	const other = await peer.create({ subject: "Review deployment" });
+	const mine = await viewed.create({ subject: "Automation test" });
+	await viewed.update({ taskId: mine.id, status: "cancelled" });
+	const complete = await peer.create({ subject: "Done check" });
+	await peer.update({ taskId: complete.id, status: "completed" });
+	const task = await peer.create({ subject: "Prepare notes", description: "First line\nSecond line", assignee: a.agentId, blockedBy: [other.id, mine.id, complete.id] });
+	const detail = viewed.summary().details?.[0];
+	assert.deepEqual(detail, {
+		id: String(task.id), createdAt: (await viewed.get(task.id)).createdAt, description: "First line\nSecond line", creator: b.agentId,
+		waiting: [{ id: String(other.id), subject: "Review deployment", state: "pending", assignee: b.agentId },
+			{ id: String(mine.id), subject: "Automation test", state: "cancelled", assignee: "self" }],
+	});
+	assert.doesNotMatch(JSON.stringify(viewed.summary()), /private-viewed|private-peer/);
+});
+
+test("Console uses the recorded legacy update, not the migration time", async (t) => {
+	const { path, session } = fixture(t);
+	const owner = session("import-fixture");
+	const { id } = await owner.create({ subject: "Imported fixture" });
+	const createdAt = "2026-01-01T10:00:00.000Z", updatedAt = "2026-01-02T10:00:00.000Z";
+	const creator = randomUUID();
+	const db = new DatabaseSync(path);
+	try {
+		db.prepare("UPDATE tasks SET created_at = ?, creator = ? WHERE id = ?").run(createdAt, creator, id);
+		db.prepare("UPDATE events SET kind = 'imported', at = ?, data = ? WHERE task = ?")
+			.run("2026-01-03T10:00:00.000Z", JSON.stringify({ legacyUpdatedAt: updatedAt }), id);
+	} finally { db.close(); }
+	assert.deepEqual(owner.summary().details, [{ id: String(id), createdAt, updatedAt, creator, creatorInferred: true }]);
+});
+
 test("standalone default lists and Console snapshots are personal/open; closed history survives reopen and resume", async (t) => {
 	const { session } = fixture(t);
 	const alice = session("private-a"), bob = session("private-b");
@@ -70,7 +104,7 @@ test("standalone default lists and Console snapshots are personal/open; closed h
 	await alice.update({ taskId: 1, status: "in_progress" });
 	await alice.update({ taskId: 1, status: "completed", result: "Done" });
 	assert.deepEqual(await alice.list(), { tasks: [{ id: 3, subject: "Third", status: "pending" }] });
-	assert.deepEqual(alice.summary(), { open: 1, breakdown: { inProgress: 0, pending: 1, blocked: 0 }, items: [{ id: "3", subject: "Third", state: "pending" }] });
+	assert.deepEqual(alice.summary(), { open: 1, breakdown: { inProgress: 0, pending: 1, blocked: 0 }, items: [{ id: "3", subject: "Third", state: "pending" }], details: [{ id: "3", createdAt: (await alice.get(3)).createdAt }] });
 	assert.equal((await bob.get(1)).result, "Done");
 	assert.equal((await alice.list({ status: "completed" })).tasks.length, 1);
 	assert.equal((await bob.list({ assignee: "all", status: "all" })).tasks.length, 3);

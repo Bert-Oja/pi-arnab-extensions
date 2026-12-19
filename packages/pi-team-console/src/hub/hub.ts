@@ -24,6 +24,7 @@ import type {
 	AgentState,
 	StatusItem,
 	TaskItem,
+	TaskDetailsView,
 	AgentStatus,
 	AgentSummary,
 	BridgeToHub,
@@ -45,6 +46,7 @@ import type {
 	ToolInfo,
 	UserInfo,
 } from "../protocol.ts";
+import { cleanWorklistTaskDetails } from "../task-details.ts";
 import { StatsRunner } from "./stats.ts";
 import type { RunSource } from "./stats.ts";
 import { renderIndex, renderManifest } from "./branding.ts";
@@ -253,7 +255,7 @@ function cleanStatus(status: AgentStatus): AgentStatus {
 		}
 		return items;
 	};
-	const { jobItems, watchItems, subagentItems, taskItems, taskBreakdown, ...rest } = status as AgentStatus & Record<string, unknown>;
+	const { jobItems, watchItems, subagentItems, taskItems, taskBreakdown, worklistTaskDetails, ...rest } = status as AgentStatus & Record<string, unknown>;
 	const tasks = cleanTasks(taskItems);
 	const jobs = clean(jobItems);
 	const watches = clean(watchItems);
@@ -264,6 +266,7 @@ function cleanStatus(status: AgentStatus): AgentStatus {
 		...(watches ? { watchItems: watches } : {}),
 		...(subagents ? { subagentItems: subagents } : {}),
 		...(tasks ? { taskItems: tasks } : {}),
+		...(worklistTaskDetails !== undefined || taskItems !== undefined ? { worklistTaskDetails: cleanWorklistTaskDetails(worklistTaskDetails, tasks ?? []) } : {}),
 		...(taskBreakdown !== undefined ? { taskBreakdown: taskBreakdownFor(taskBreakdown, status.tasks) } : {}),
 	};
 }
@@ -877,6 +880,14 @@ export class Hub {
 			return user ? this.json(res, 200, { user }) : this.json(res, 401, { error: "Not signed in" });
 		}
 		if (path.startsWith("/api/push/")) return this.pushApi(path, req, res);
+		if (path === "/api/task-details" && req.method === "GET") {
+			const user = this.authenticate(req);
+			if (!user) return this.json(res, 401, { error: "Not signed in" });
+			const params = new URL(req.url!, "http://hub").searchParams;
+			const key = params.get("agent"), id = params.get("task");
+			const detail = isValidAgentKey(key) && id !== null ? this.taskDetails(user.id, key, id) : undefined;
+			return detail ? this.json(res, 200, detail) : this.json(res, 404, { error: "Not found" });
+		}
 		if (path.startsWith("/api/image/") && req.method === "GET") {
 			const viewer = this.authenticate(req);
 			if (!viewer) return this.json(res, 401, { error: "Not signed in" });
@@ -1209,6 +1220,38 @@ export class Hub {
 		return [...keys].filter(isValidAgentKey).filter((key) => this.canSee(user, key));
 	}
 
+	private taskDetails(user: string, key: string, id: string): TaskDetailsView | undefined {
+		if (!this.canSee(user, key)) return undefined;
+		const status = this.activeAgent(key)?.status;
+		const detail = status?.worklistTaskDetails?.find((item) => item.id === id);
+		if (!detail || !status?.taskItems?.some((item) => item.id === id && item.state !== "completed")) return undefined;
+		const visibleName = (registryId: string | undefined): string | undefined => {
+			if (!registryId || !this.registryHealthy) return undefined;
+			const matches = [...this.registry.values()].filter((agent) => agent.registryId.toLowerCase() === registryId);
+			const agent = matches.length === 1 ? matches[0] : undefined;
+			if (!agent || !this.canSee(user, agent.sessionId)) return undefined;
+			return (this.store.registeredAlias(agent.sessionId, agent.registryId) || agent.name).slice(0, 120);
+		};
+		const ownId = this.registry.get(key)?.registryId.toLowerCase();
+		const createdBy = detail.creator !== ownId ? visibleName(detail.creator) : undefined;
+		const waiting = detail.waiting?.map(({ id: blockerId, subject, state, assignee }) => {
+			const self = assignee === "self" || (assignee !== undefined && assignee === ownId);
+			const name = self ? undefined : visibleName(assignee);
+			// Older status summaries already give the prerequisite ID. Never add
+			// its title/status or a name if its assignee is not visible to this viewer.
+			if (!self && !name) return { id: blockerId };
+			return { id: blockerId, subject: scrubSecrets(subject), state, ...(name ? { assignee: name } : {}) };
+		});
+		return {
+			createdAt: detail.createdAt,
+			...(detail.updatedAt ? { updatedAt: detail.updatedAt } : {}),
+			...(detail.description ? { description: scrubSecrets(detail.description) } : {}),
+			...(createdBy ? { createdBy, ...(detail.creatorInferred ? { creatorInferred: true as const } : {}) } : {}),
+			...(waiting?.length ? { waiting } : {}),
+			...(detail.moreBlockers ? { moreBlockers: true } : {}),
+		};
+	}
+
 	private async summary(user: string, key: string): Promise<AgentSummary> {
 		const reg = this.registry.get(key);
 		const known = this.store.knownAgents()[key];
@@ -1222,6 +1265,7 @@ export class Hub {
 		const lastMessageAt = await this.store.lastMessageAt(key);
 		const alias = this.store.alias(key);
 		const status = live?.status;
+		const detailsIds = new Set(status?.worklistTaskDetails?.map(({ id }) => id));
 		return {
 			key,
 			name,
@@ -1249,7 +1293,7 @@ export class Hub {
 			tasks: status?.tasks ?? 0,
 			tasksDone: status?.tasksDone ?? 0,
 			...(status?.taskBreakdown !== undefined ? { taskBreakdown: status.taskBreakdown } : {}),
-			...(status?.taskItems?.length ? { taskItems: status.taskItems } : {}),
+			...(status?.taskItems?.length ? { taskItems: status.taskItems.map((item) => detailsIds.has(item.id) ? { ...item, detailsAvailable: true as const } : item) } : {}),
 			...(status?.jobItems?.length ? { jobItems: status.jobItems } : {}),
 			...(status?.watchItems?.length ? { watchItems: status.watchItems } : {}),
 			...(status?.subagentItems?.length ? { subagentItems: status.subagentItems } : {}),
@@ -1475,7 +1519,7 @@ export class Hub {
 			const previous = this.live.get(message.sessionId);
 			if (previous && previous.ws !== ws) previous.ws.close(4001, "replaced");
 			const now = new Date().toISOString();
-			const status = isRecord(message.status) ? (message.status as AgentStatus) : {};
+			const status = isRecord(message.status) ? cleanStatus(message.status as AgentStatus) : {};
 			const scratch = message.ephemeral === true && message.scratch === true && basename(message.cwd) === message.sessionId && isScratchId(message.sessionId);
 			this.bridgeKeys.set(ws, message.sessionId);
 			const live: LiveAgent = {

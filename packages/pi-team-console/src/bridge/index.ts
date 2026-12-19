@@ -126,6 +126,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 	let tasks = 0;
 	let tasksDone = 0;
 	let taskBreakdown: TaskSummary["breakdown"];
+	let worklistTaskDetails: TaskSummary["details"];
 	let taskItems: TaskItem[] = [];
 	const taskReader = new TaskReader();
 	let worklistActive = false;
@@ -198,6 +199,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 			tasks,
 			tasksDone,
 			taskBreakdown: taskBreakdown ?? null,
+			worklistTaskDetails: worklistTaskDetails ?? null,
 			taskItems,
 			jobItems,
 			watchItems,
@@ -262,10 +264,12 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		const items = summary?.items ?? [];
 		// A dependency outside the preview can change the counts without changing any visible row.
 		if (open === tasks && done === tasksDone && JSON.stringify(summary?.breakdown) === JSON.stringify(taskBreakdown)
-			&& JSON.stringify(items) === JSON.stringify(taskItems)) return false;
+			&& JSON.stringify(items) === JSON.stringify(taskItems)
+			&& JSON.stringify(summary?.details) === JSON.stringify(worklistTaskDetails)) return false;
 		tasks = open;
 		tasksDone = done;
 		taskBreakdown = summary?.breakdown;
+		worklistTaskDetails = summary?.details;
 		taskItems = items;
 		return true;
 	}
@@ -1248,6 +1252,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		tasks = 0;
 		tasksDone = 0;
 		taskBreakdown = undefined;
+		worklistTaskDetails = undefined;
 		taskItems = [];
 		// Every root session connects by default when a hub is configured on this
 		// machine; with no config the extension stays inert. /web stop lasts until

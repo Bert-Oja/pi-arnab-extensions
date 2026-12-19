@@ -120,7 +120,13 @@ Team tags, access rules, pins, and mutes are not changed by the editor.
   in chat history after the subagent finishes.
 - **Tasks**: a ☑️ pill ("N open tasks") and a sidebar chip count the agent's
   open tasks (pending or in progress). Tap the pill for up to 20 tasks, with work
-  in progress first and `› blocked by #N` for unresolved dependencies.
+  in progress first. Select a row for read-only details: the description,
+  creator (if different from the selected agent), creation and update times,
+  and unfinished prerequisites. A prerequisite shows its assignee only when
+  different from the selected agent. Cross-agent names, titles, and statuses
+  appear only if you can view the associated agent. Imported creator attribution
+  is marked **inferred**. Select the row again to collapse it. Older bridges and
+  legacy providers can still show basic rows.
   [Worklist](../../pi-worklist/README.md), the suite default, counts all open
   tasks assigned to this agent, even beyond the 20 shown. The panel breaks them
   down into **in progress**, **pending** and **blocked**. A task waiting on a

@@ -4,6 +4,11 @@ import { esc } from "./render.js";
 import { contextLines, hasContext } from "./context-format.js";
 import { modelLabel } from "./model-label.js";
 import { taskHeading } from "./task-heading.js";
+import { taskRowHtml } from "./task-details.js";
+import { appUrl } from "./paths.js";
+
+let expandedTask;
+let renderedHtml;
 
 export const KINDS = {
 	jobs: { icon: "🖥️", one: "job", many: "jobs", count: "jobs", items: "jobItems" },
@@ -86,11 +91,8 @@ function listHtml(agent, kind, now) {
 	const { icon, many } = KINDS[kind];
 	const items = itemsOf(agent, kind);
 	const rows = items
-		.map((item) => {
-			if (item.subject) {
-				const meta = taskMeta(item);
-				return `<li class="task ${esc(item.state)}"><span class="tglyph">${TASK_GLYPH[item.state] ?? "◻"}</span><span class="rname">#${esc(item.id)} ${esc(item.subject)}</span>${meta.length ? `<span class="rmeta">${esc(meta.join(" · "))}</span>` : ""}</li>`;
-			}
+		.map((item, index) => {
+			if (item.subject) return taskRowHtml(item, index, agent.taskBreakdown != null, expandedTask);
 			const indent = item.depth > 1 ? ` style="margin-left:${(Math.min(item.depth, 6) - 1) * 14}px"` : "";
 			const meta = [item.detail, modelLabel(item.model), typeof item.startedAt === "number" ? elapsed(item.startedAt, now) : "", item.tokens > 0 ? `${fmtTokens(item.tokens)} tokens` : ""].filter(Boolean);
 			return `<li${indent}><span class="rname">${esc(item.name)}</span>${meta.length ? `<span class="rmeta"${item.model ? ` title="${esc(item.model)}"` : ""}>${esc(meta.join(" · "))}</span>` : ""}</li>`;
@@ -109,14 +111,74 @@ function contextHtml(agent) {
 	return `<div class="rhead"><b>🧠 Context</b><button class="rclose" title="Close">✕</button></div>${rows}`;
 }
 
+function collapseTask() {
+	expandedTask?.controller?.abort();
+	expandedTask = undefined;
+}
+
+function toggleTask(id) {
+	const agent = selectedAgent();
+	const item = itemsOf(agent, "tasks").find((row) => row.id === id);
+	if (store.runOpen !== "tasks" || !agent || !item) return;
+	const same = expandedTask?.id === id && expandedTask?.key === agent.key;
+	collapseTask();
+	if (same) renderRunlist();
+	else void showTask(agent, item);
+}
+
+async function showTask(agent, item) {
+	const request = {
+		id: item.id, key: agent.key, row: JSON.stringify(item),
+		visible: new Set(store.agents.map(({ key }) => key)),
+		controller: item.detailsAvailable ? new AbortController() : null, loading: Boolean(item.detailsAvailable),
+	};
+	expandedTask = request;
+	renderRunlist();
+	if (!request.controller) return;
+	const url = appUrl("api/task-details");
+	url.searchParams.set("agent", agent.key);
+	url.searchParams.set("task", item.id);
+	const timer = setTimeout(() => request.controller.abort(), 5_000);
+	try {
+		const response = await fetch(url, { signal: request.controller.signal, cache: "no-store" });
+		if (!response.ok) throw new Error("Task details unavailable");
+		request.details = await response.json();
+	} catch {
+		request.error = true;
+	} finally {
+		clearTimeout(timer);
+		request.loading = false;
+		if (expandedTask === request) renderRunlist();
+	}
+}
+
 export function renderRunlist() {
 	const panel = document.getElementById("runlist");
 	const agent = selectedAgent();
 	const kind = store.runOpen;
 	const available = !kind ? false : kind === "context" ? hasContext(agent) : Boolean(agent && itemsOf(agent, kind).length);
 	if (kind && !available) store.runOpen = null;
+	if (expandedTask) {
+		const item = itemsOf(agent, "tasks").find((row) => row.id === expandedTask.id);
+		if (store.runOpen !== "tasks" || !agent || agent.key !== expandedTask.key || !item) collapseTask();
+		else if (expandedTask.row !== JSON.stringify(item) || [...expandedTask.visible].some((key) => !store.agents.some((peer) => peer.key === key))) {
+			// On task changes or a narrower roster, replace the prior snapshot.
+			collapseTask();
+			void showTask(agent, item);
+			return;
+		}
+	}
 	panel.hidden = !store.runOpen;
-	panel.innerHTML = !store.runOpen ? "" : store.runOpen === "context" ? contextHtml(agent) : listHtml(agent, store.runOpen, Date.now());
+	const html = !store.runOpen ? "" : store.runOpen === "context" ? contextHtml(agent) : listHtml(agent, store.runOpen, Date.now());
+	if (html === renderedHtml) return;
+	renderedHtml = html;
+	const top = panel.scrollTop;
+	const focus = panel.contains(document.activeElement) ? document.activeElement.dataset.task : undefined;
+	panel.innerHTML = html;
+	if (store.runOpen === "tasks") {
+		panel.scrollTop = top;
+		if (focus !== undefined) [...panel.querySelectorAll(".task-row")].find((button) => button.dataset.task === focus)?.focus({ preventScroll: true });
+	}
 }
 
 export function initRunning(onChange) {
@@ -137,11 +199,14 @@ export function initRunning(onChange) {
 	});
 	document.getElementById("runlist").addEventListener("click", (e) => {
 		if (e.target.closest(".rclose")) toggle(store.runOpen);
+		const row = e.target.closest(".task-row");
+		if (row) toggleTask(row.dataset.task);
 	});
 	document.addEventListener("keydown", (e) => {
 		if (e.key === "Escape" && store.runOpen && !document.querySelector(".lightbox")) toggle(store.runOpen);
 	});
 	on("beforeSelect", () => {
+		collapseTask();
 		store.runOpen = null;
 	});
 	// Keep the "how long" figures fresh while the list is open.

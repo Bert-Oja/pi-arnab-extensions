@@ -63,6 +63,25 @@ test("Worklist counts must partition the open total; an invalid breakdown does n
 	}
 });
 
+test("Worklist details are separate, limited to preview rows, and validate identities and blockers", () => {
+	const createdAt = "2026-12-18T10:20:00.000Z";
+	const summary = summariseWorklist({ open: 1, items: [{ id: "7", subject: "Prepare notes", state: "pending", blockedBy: ["4"] }], details: [
+		{ id: "6", createdAt, description: "not in preview" },
+		{ id: "7", createdAt, updatedAt: createdAt, creator: "@private-session", description: "First\nSecond " + "x".repeat(2100), waiting: [
+			{ id: "8", subject: "unrelated", state: "pending", assignee: "self" },
+			{ id: "4", subject: "Dependency", state: "cancelled", assignee: "@private-session" },
+		], moreBlockers: true },
+	] });
+	assert.deepEqual(summary?.items, [{ id: "7", subject: "Prepare notes", state: "pending", blockedBy: ["4"] }]);
+	const detail = summary?.details?.[0];
+	assert.equal(summary?.details?.length, 1);
+	assert.equal(detail?.createdAt, createdAt);
+	assert.equal(detail?.description?.length, 2000);
+	assert.match(detail?.description ?? "", /^First\nSecond .*…$/s);
+	assert.deepEqual(detail?.waiting, [{ id: "4", subject: "Dependency", state: "cancelled" }]);
+	assert.doesNotMatch(JSON.stringify(detail), /private-session|updatedAt|moreBlockers/);
+});
+
 test("task file locations follow the plugin: workspace session file, the agent-directory one, and the PI_TASKS override", () => {
 	const env = {} as NodeJS.ProcessEnv;
 	assert.deepEqual(taskFileCandidates("/work/ml", "sid", env, "/home/u"), ["/work/ml/.pi/tasks/tasks-sid.json", "/home/u/.pi/agent/tasks/sessions/--work-ml--/tasks-sid.json"]);

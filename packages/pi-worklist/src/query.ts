@@ -13,7 +13,7 @@ interface Item {
 }
 interface Query { sql: string; params: (string | number)[]; limit: number }
 
-function buildQuery(self: Owner, options: ListOptions, workingFirst = false): Query {
+function buildQuery(self: Owner, options: ListOptions): Query {
 	const { limit = 30, status = "open", cursor } = options;
 	if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Choose a list limit between 1 and 100.");
 	const where: string[] = [];
@@ -42,7 +42,7 @@ function buildQuery(self: Owner, options: ListOptions, workingFirst = false): Qu
 	const sql = `SELECT t.id, t.subject, t.status, t.assignee${options.query === undefined ? "" : ", t.description"},
 		(SELECT json_group_array(u.prerequisite ORDER BY u.prerequisite) FROM unresolved u WHERE u.task = t.id) AS unresolved
 		FROM tasks t ${where.length ? "WHERE " + where.join(" AND ") : ""}
-		ORDER BY ${workingFirst ? "(t.status = 'in_progress') DESC, " : ""}t.id`;
+		ORDER BY t.id`;
 	return { sql, params, limit };
 }
 
@@ -94,10 +94,34 @@ export function consoleSummary(db: DatabaseSync, self: Owner) {
 	const breakdown = { inProgress: 0, pending: 0, blocked: 0 };
 	for (const row of counts) breakdown[row.bucket as keyof typeof breakdown] = Number(row.n);
 	const open = breakdown.inProgress + breakdown.pending + breakdown.blocked;
-	const query = buildQuery(self, { limit: 20 }, true);
-	const items = rows(db, query).slice(0, 20).map((row) => {
-		const blockedBy = (JSON.parse(row.unresolved) as number[]).map(String);
-		return { id: String(row.id), subject: row.subject.slice(0, 120), state: row.status, ...(blockedBy.length ? { blockedBy } : {}) };
-	});
-	return { open, breakdown, items };
+	const preview = db.prepare(`SELECT t.id, substr(t.subject, 1, 120) AS subject, t.status,
+		substr(t.description, 1, 2001) AS description, t.creator, t.created_at,
+		(SELECT e.kind FROM events e WHERE e.task = t.id ORDER BY e.id LIMIT 1) AS origin,
+		(SELECT CASE WHEN e.kind = 'imported' THEN json_extract(e.data, '$.legacyUpdatedAt') ELSE e.at END
+		 FROM events e WHERE e.task = t.id ORDER BY e.id DESC LIMIT 1) AS updated_at
+		FROM tasks t WHERE t.assignee = ? AND t.status IN ('pending','in_progress')
+		ORDER BY (t.status = 'in_progress') DESC, t.id LIMIT 20`).all(self.key) as Array<{
+		id: number; subject: string; status: Status; description: string; creator: string; created_at: string; updated_at: string | null; origin: string | null;
+	}>;
+	const waitingOn = db.prepare(`SELECT p.id, substr(p.subject, 1, 120) AS subject, p.assignee,
+		CASE WHEN p.status IN ('pending','in_progress') AND EXISTS (SELECT 1 FROM unresolved b WHERE b.task = p.id)
+		THEN 'blocked' ELSE p.status END AS state
+		FROM unresolved u JOIN tasks p ON p.id = u.prerequisite WHERE u.task = ? ORDER BY u.prerequisite LIMIT 11`);
+	const items = [], details = [];
+	for (const row of preview) {
+		const blockers = waitingOn.all(row.id) as Array<{ id: number; subject: string; assignee: string; state: Status | "blocked" }>;
+		const waiting = blockers.slice(0, 10).map(({ id, subject, assignee, state }) => ({
+			id: String(id), subject, state, ...(assignee === self.key ? { assignee: "self" } : !assignee.startsWith("@") ? { assignee } : {}),
+		}));
+		const id = String(row.id);
+		items.push({ id, subject: row.subject, state: row.status, ...(waiting.length ? { blockedBy: waiting.map((item) => item.id) } : {}) });
+		details.push({ id, createdAt: row.created_at,
+			...(row.description ? { description: row.description } : {}),
+			...(row.updated_at && Date.parse(row.updated_at) > Date.parse(row.created_at) ? { updatedAt: row.updated_at } : {}),
+			...(row.creator !== self.key && !row.creator.startsWith("@") ? { creator: row.creator, ...(row.origin === "imported" ? { creatorInferred: true as const } : {}) } : {}),
+			...(waiting.length ? { waiting } : {}),
+			...(blockers.length > waiting.length ? { moreBlockers: true as const } : {}),
+		});
+	}
+	return { open, breakdown, items, ...(details.length ? { details } : {}) };
 }

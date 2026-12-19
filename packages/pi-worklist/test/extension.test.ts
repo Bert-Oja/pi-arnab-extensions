@@ -131,7 +131,10 @@ test("registered-after-start sessions receive delegated work, show open-only sum
 	};
 	await tick();
 	assert.ok(changes > 0);
-	assert.deepEqual(b.summary(), { open: 1, breakdown: { inProgress: 0, pending: 1, blocked: 0 }, items: [{ id: "2", subject: "Read report", state: "pending" }] });
+	const summary = b.summary() as { open: number; breakdown: unknown; items: unknown; details: Array<{ id: string; createdAt: string }> };
+	assert.deepEqual({ ...summary, details: undefined }, { open: 1, breakdown: { inProgress: 0, pending: 1, blocked: 0 }, items: [{ id: "2", subject: "Read report", state: "pending" }], details: undefined });
+	assert.equal(summary.details[0]?.id, "2");
+	assert.ok(Number.isFinite(Date.parse(summary.details[0]?.createdAt ?? "")));
 	assert.equal(b.notices.length, 1);
 	await b.stop();
 	assert.equal(b.summary(), undefined);

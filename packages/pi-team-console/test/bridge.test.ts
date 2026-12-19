@@ -1059,6 +1059,17 @@ test("the worklist supersedes the legacy file, refreshes only its session on cha
 		assert.ok(agentsMsg(open));
 		assert.deepEqual(agentOf(open)?.taskItems, [task]);
 
+		const cookie = (await login(fx)).cookie!;
+		for (const description of ["Initial details", "Edited without changing the row"]) {
+			snapshot = { open: 1, items: [task], details: [{ id: task.id, createdAt: "2026-12-18T10:00:00.000Z", description }] };
+			const changed = browser.next((m) => agentsMsg(m) && agentOf(m)?.taskItems?.[0]?.detailsAvailable === true);
+			fake.events.emit("pi-worklist:changed:v1", { sessionId: KEY });
+			assert.doesNotMatch(JSON.stringify(await changed), /Initial details|Edited without changing the row/);
+			const response = await fetch(`${fx.base}/api/task-details?agent=${KEY}&task=${task.id}`, { headers: { Cookie: cookie } });
+			assert.equal(response.status, 200);
+			assert.equal((await response.json() as { description: string }).description, description);
+		}
+
 		// No preview change when a hidden task gains a blocker. Counts still travel to the browser.
 		const items = Array.from({ length: 20 }, (_, i) => ({ id: String(i + 1), subject: "Task", state: "pending" }));
 		for (const blocked of [0, 1]) {

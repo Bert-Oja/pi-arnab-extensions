@@ -3,13 +3,15 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 import { TASK_ITEMS_MAX, taskBreakdownFor } from "../protocol.ts";
-import type { TaskBreakdown, TaskItem, TaskState } from "../protocol.ts";
+import type { TaskBreakdown, TaskItem, TaskState, WorklistTaskDetail } from "../protocol.ts";
+import { cleanWorklistTaskDetails } from "../task-details.ts";
 
 export interface TaskSummary {
 	open: number;
 	done: number;
 	breakdown?: TaskBreakdown;
 	items: TaskItem[];
+	details?: WorklistTaskDetail[];
 }
 
 const MAX_FILE_BYTES = 2_000_000;
@@ -20,7 +22,7 @@ const clip = (value: unknown, n: number): string => (typeof value === "string" ?
 /** Maps the worklist's personal open-task snapshot to the existing Console status. */
 export function summariseWorklist(data: unknown): TaskSummary | undefined {
 	if (!data || typeof data !== "object") return undefined;
-	const { open, items: rows, breakdown: raw } = data as { open?: unknown; items?: unknown; breakdown?: unknown };
+	const { open, items: rows, breakdown: raw, details: rawDetails } = data as { open?: unknown; items?: unknown; breakdown?: unknown; details?: unknown };
 	if (typeof open !== "number" || !Number.isSafeInteger(open) || open < 0 || !Array.isArray(rows)) return undefined;
 	const items: TaskItem[] = [];
 	for (const row of rows) {
@@ -28,11 +30,12 @@ export function summariseWorklist(data: unknown): TaskSummary | undefined {
 		const { id, subject, state, blockedBy } = (row ?? {}) as Partial<Record<keyof TaskItem, unknown>>;
 		if (!isDecimalId(id) || (state !== "pending" && state !== "in_progress")) continue;
 		// The worklist supplies unresolved blockers, which may belong to another assignee or fall outside these rows.
-		const blockers = Array.isArray(blockedBy) ? blockedBy.filter(isDecimalId) : [];
+		const blockers = Array.isArray(blockedBy) ? blockedBy.slice(0, 10).filter(isDecimalId) : [];
 		items.push({ id, subject: clip(subject, 120) || "(untitled task)", state, ...(blockers.length ? { blockedBy: blockers } : {}) });
 	}
 	const breakdown = taskBreakdownFor(raw, open);
-	return { open, done: 0, items, ...(breakdown ? { breakdown } : {}) };
+	const details = cleanWorklistTaskDetails(rawDetails, items);
+	return { open, done: 0, items, ...(breakdown ? { breakdown } : {}), ...(details.length ? { details } : {}) };
 }
 
 /** Where pi-tasks writes this session's JSON file, most likely first. Project-wide and in-memory scopes are not shown. */

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { parseAccess } from "../src/access.ts";
 import type { ConsoleConfig } from "../src/config.ts";
-import type { BridgeToHub, HubToBridge, HubToBrowser } from "../src/protocol.ts";
+import type { AgentStatus, BridgeToHub, HubToBridge, HubToBrowser } from "../src/protocol.ts";
 import { KEY, KEY2, PNG, agentOf, agentsMsg, fixture, login, openBridge, openBrowser } from "./helpers.ts";
 import type { Fixture } from "./helpers.ts";
 
@@ -49,6 +49,51 @@ test("an agent a user has no access to is not listed, and one they may only view
 		assert.deepEqual(forJohnny.agents.map((a) => a.key), [KEY2], "team ml is hidden from him");
 		assert.equal(agentOf(forJohnny, KEY2)?.access, "view");
 		assert.deepEqual(forJohnny.teams, ["ops"], "so is its team name");
+	} finally {
+		await fx.cleanup();
+	}
+});
+
+test("task details are fetched on demand and filter cross-agent names and prerequisite titles per viewer", async () => {
+	const lead = "00000000-0000-4000-8000-000000000001", ops = "00000000-0000-4000-8000-000000000002";
+	const fx = await fixture(undefined, { agents: [
+		{ sessionId: KEY, registryId: lead, name: "Fixture Lead", cwd: "/fixture/lead", teams: ["ml"], status: "active" },
+		{ sessionId: KEY2, registryId: ops, name: "Fixture Ops", cwd: "/fixture/ops", teams: ["ops"], status: "active" },
+	] });
+	try {
+		const leadCookie = (await login(fx, "arnab")).cookie!;
+		const readerCookie = (await login(fx, "johnny")).cookie!;
+		const reader = await openBrowser(fx, readerCookie);
+		const createdAt = "2026-12-18T10:00:00.000Z", updatedAt = "2026-12-18T12:00:00.000Z";
+		const status: AgentStatus = { tasks: 1, taskItems: [{ id: "10", subject: "Visible row", state: "pending", blockedBy: ["1", "2", "3"] }],
+			worklistTaskDetails: [{ id: "10", description: "On-demand text", createdAt, updatedAt, creator: lead, creatorInferred: true, waiting: [
+				{ id: "1", subject: "Hidden prerequisite", state: "in_progress", assignee: lead },
+				{ id: "2", subject: "Same agent", state: "pending", assignee: "self" },
+				{ id: "3", subject: "Unknown prerequisite", state: "blocked" },
+			] }],
+		};
+		const bridge = await openBridge(fx, KEY2, { ...status });
+		const rowsReady = (m: HubToBrowser) => agentsMsg(m) && agentOf(m, KEY2)?.taskItems?.[0]?.detailsAvailable === true;
+		const roster = await reader.waitFor(rowsReady);
+		assert.doesNotMatch(JSON.stringify(roster), /On-demand text|Hidden prerequisite|Unknown prerequisite|worklistTaskDetails/);
+		const get = (cookie: string, key = KEY2, id = "10") => fetch(`${fx.base}/api/task-details?agent=${key}&task=${id}`, { headers: { Cookie: cookie } });
+		assert.equal((await get("")).status, 401);
+		assert.equal((await get(leadCookie, KEY2, "11")).status, 404, "only current preview IDs can be fetched");
+		const full = await get(readerCookie);
+		assert.equal(full.headers.get("cache-control"), "no-store");
+		assert.deepEqual(await full.json(), { createdAt, updatedAt, description: "On-demand text", createdBy: "Fixture Lead", creatorInferred: true, waiting: [
+			{ id: "1", subject: "Hidden prerequisite", state: "in_progress", assignee: "Fixture Lead" },
+			{ id: "2", subject: "Same agent", state: "pending" }, { id: "3" },
+		] });
+		const current = (fx.hub as unknown as { options: { config: ConsoleConfig } }).options.config;
+		await fx.hub.reloadConfig({ ...current, access: JOHNNY_LIMITED });
+		assert.equal((await get(readerCookie, KEY)).status, 404);
+		assert.deepEqual(await (await get(readerCookie)).json(), { createdAt, updatedAt, description: "On-demand text", waiting: [
+			{ id: "1" }, { id: "2", subject: "Same agent", state: "pending" }, { id: "3" },
+		] });
+		bridge.send({ type: "status", status: { ...status, worklistTaskDetails: null } });
+		await reader.next((m) => agentsMsg(m) && agentOf(m, KEY2)?.taskItems?.[0]?.detailsAvailable === undefined);
+		assert.equal((await get(leadCookie)).status, 404, "the cleared snapshot is not held across a provider change");
 	} finally {
 		await fx.cleanup();
 	}

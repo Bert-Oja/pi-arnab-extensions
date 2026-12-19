@@ -191,6 +191,33 @@ export interface TaskItem {
 	/** Open tasks this one waits for. */
 	blockedBy?: string[];
 	owner?: string;
+	/** Browser-summary capability only; private fields are fetched separately. */
+	detailsAvailable?: true;
+}
+
+export type TaskBlockerState = "pending" | "in_progress" | "blocked" | "cancelled";
+
+/** Bridge-only information. Never put these routing identifiers on TaskItem. */
+export interface WorklistTaskDetail {
+	id: string;
+	description?: string;
+	createdAt: string;
+	updatedAt?: string;
+	creator?: string;
+	creatorInferred?: true;
+	waiting?: Array<{ id: string; subject: string; state: TaskBlockerState; assignee?: string }>;
+	moreBlockers?: true;
+}
+
+/** The authenticated, viewer-specific response for a single expanded task. */
+export interface TaskDetailsView {
+	description?: string;
+	createdAt: string;
+	updatedAt?: string;
+	createdBy?: string;
+	creatorInferred?: true;
+	waiting?: Array<{ id: string; subject?: string; state?: TaskBlockerState; assignee?: string }>;
+	moreBlockers?: true;
 }
 
 /** At most this many tasks are kept per agent: open ones first, then the most recent completed. */
@@ -277,6 +304,8 @@ export interface AgentStatus {
 	/** null clears a prior breakdown when using the legacy provider. */
 	taskBreakdown?: TaskBreakdown | null;
 	taskItems?: TaskItem[];
+	/** Kept separate so even an older hub never forwards it in its agent list. */
+	worklistTaskDetails?: WorklistTaskDetail[] | null;
 }
 
 export interface AgentSummary {
