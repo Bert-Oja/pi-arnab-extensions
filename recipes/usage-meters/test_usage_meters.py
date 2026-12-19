@@ -1,6 +1,8 @@
 """Offline tests for the usage-meters recipes: python3 -m unittest recipes/usage-meters/test_usage_meters.py"""
 
 import importlib.util
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -95,6 +97,26 @@ class ClaudeIsolationTests(unittest.TestCase):
             self.assertNotEqual(scratch, config)
             self.assertFalse(scratch.exists())
             self.assertEqual((config / ".credentials.json").read_text(), "not-read")
+
+    def test_a_replaced_login_link_warns_and_an_untouched_one_does_not(self):
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / ".credentials.json").write_text("not-read")
+
+            def replace(command, **kwargs):
+                link = Path(kwargs["env"]["CLAUDE_CONFIG_DIR"]) / ".credentials.json"
+                link.unlink()
+                link.write_text("renewed")
+                return subprocess.CompletedProcess(command, 0, stdout=CLAUDE_TEXT)
+
+            def keep(command, **kwargs):
+                return subprocess.CompletedProcess(command, 0, stdout=CLAUDE_TEXT)
+
+            for run, warned in ((replace, True), (keep, False)):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    claude.usage_text({"CLAUDE_CONFIG_DIR": root}, run)
+                self.assertEqual("was renewed" in err.getvalue(), warned)
+            self.assertEqual((Path(root) / ".credentials.json").read_text(), "not-read")
 
     def test_without_a_credentials_file_the_normal_directory_is_used(self):
         with tempfile.TemporaryDirectory() as root:
