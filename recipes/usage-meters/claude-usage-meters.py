@@ -12,9 +12,9 @@ packages/pi-team-console/README.md ("Server stats").
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
-import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -24,6 +24,7 @@ PATTERNS = [
     ("5h", "Claude 5h", "5h", re.compile(r"Current session:\s*([\d.]+)% used(?:\s*·\s*resets\s+(.+?)\s*\(UTC\))?")),
     ("7d", "Claude 7d", "7d", re.compile(r"Current week \(all models\):\s*([\d.]+)% used(?:\s*·\s*resets\s+(.+?)\s*\(UTC\))?")),
 ]
+README = "recipes/usage-meters/README.md"
 SCOPED_WEEK = re.compile(r"Current week \((?!all models)([^)]+)\):\s*([\d.]+)% used(?:\s*·\s*resets\s+(.+?)\s*\(UTC\))?")
 
 
@@ -71,27 +72,27 @@ def meters(text: str, now: datetime) -> dict:
     return {"meters": found[:4]}
 
 
-def usage_text(env: dict[str, str], run=subprocess.run) -> str:
-    """Runs `claude -p /usage` against a config directory that holds only the login.
+def usage_text(env: dict[str, str], run=subprocess.run, which=shutil.which) -> str:
+    """Runs `claude -p /usage` with the session history hidden by Bubblewrap.
 
-    Claude Code scans its whole config directory at startup, and `projects/` there grows with every
-    session; on a busy account that turns a check that needs seconds into one that times out. So link just
-    `.credentials.json` into a temporary directory and point `CLAUDE_CONFIG_DIR` at it. The file is
-    linked, never read or copied. Where the login is not a file (for example the macOS keychain), the
-    normal config directory is used as before.
+    `/usage` can scan the whole session history under the config directory's `projects/` before it answers;
+    on a busy account that takes most of a minute. So run it in a private mount namespace where an empty tmpfs
+    covers just that directory. The real config directory stays writable: Claude renews the login by atomically
+    replacing `.credentials.json` rather than writing through a link, so a throwaway config directory would
+    lose the renewal. The login file is never read, copied or linked here.
     """
     command = ["claude", "-p", "/usage", "--no-session-persistence"]
-    credentials = Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / ".credentials.json"
-    if not credentials.is_file():
-        return run(command, cwd="/tmp", capture_output=True, text=True, timeout=120, env=env).stdout
-    with tempfile.TemporaryDirectory(prefix="claude-usage-") as scratch:
-        link = Path(scratch) / ".credentials.json"
-        link.symlink_to(credentials)
-        text = run(command, cwd="/tmp", capture_output=True, text=True, timeout=120, env={**env, "CLAUDE_CONFIG_DIR": scratch}).stdout
-        if not link.is_symlink():
-            # Claude replaced the link, which it does when it renews the login; that copy is deleted with the directory.
-            print("claude-usage-meters: the login was renewed in a temporary directory; run `claude` once if it asks you to sign in again", file=sys.stderr)
-        return text
+    projects = Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    if projects.is_dir():  # With no history there is nothing to hide.
+        bwrap = which("bwrap", path=env.get("PATH"))
+        if not bwrap:
+            raise SystemExit(f"claude-usage-meters: Bubblewrap (bwrap) is needed to hide {projects}; see {README}")
+        command = [bwrap, "--dev-bind", "/", "/", "--tmpfs", str(projects.resolve()), "--die-with-parent", "--", *command]
+    result = run(command, cwd="/tmp", capture_output=True, text=True, timeout=120, env=env)
+    if result.returncode and result.stderr.startswith("bwrap:"):
+        # For example "bwrap: setting up uid map: Permission denied" where AppArmor restricts user namespaces.
+        raise SystemExit(f"claude-usage-meters: Bubblewrap could not start: {result.stderr.strip()}; see {README}")
+    return result.stdout
 
 
 def main(argv: list[str]) -> None:

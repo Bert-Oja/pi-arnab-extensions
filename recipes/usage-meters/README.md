@@ -6,7 +6,7 @@ stdlib-only scripts; use the one for the subscription you have.
 
 | Script | Reads | Needs |
 | --- | --- | --- |
-| `claude-usage-meters.py` | the text of Claude Code's `/usage` screen (`claude -p /usage`) | the `claude` CLI, logged in with your subscription |
+| `claude-usage-meters.py` | the text of Claude Code's `/usage` screen (`claude -p /usage`) | the `claude` CLI, logged in with your subscription, and Linux with [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) |
 | `kimi-usage-meters.py` | Kimi's coding usage endpoint, with the key fetched from Pi at run time (`pi auth print-api-key --provider kimi-coding`) | Pi logged in to the `kimi-coding` provider |
 
 Both print the Console's [server stats JSON](../../packages/pi-team-console/docs/configuration.md#server-stats-optional) and
@@ -27,11 +27,18 @@ with `systemctl --user reload pi-team-console` or `kill -HUP`:
 }
 ```
 
-- **Large Claude history:** `claude -p /usage` scans its whole config directory when it starts, and
-  `projects/` there grows with every session, so on a busy account the check can take most of a
-  minute. The Claude script links only `.credentials.json` into a temporary config directory for the
-  call, removes it afterwards, and never reads or copies the file. If your login is in the macOS
-  keychain instead of that file, it uses the normal directory.
+- **Large Claude history:** `claude -p /usage` can scan its whole session history (`projects/` in
+  the config directory) before it answers, so on a busy account the check can take most of a minute.
+  The Claude script runs it under Bubblewrap with an empty, private tmpfs over just that directory.
+  Everything else, including the real config directory, stays as it is and writable, so a login
+  renewal during the check is kept. The script never reads, copies or links the login file. If
+  `bwrap` is missing or cannot start, the script fails with a message instead of running unisolated.
+- **Ubuntu and AppArmor:** Ubuntu 23.10 and later restrict unprivileged user namespaces, so `bwrap`
+  can fail with `setting up uid map: Permission denied`. Allow it with a narrow, enforcing AppArmor
+  profile: for example Ubuntu's `bwrap-userns-restrict` from the `apparmor-profiles` package, which
+  lets Bubblewrap create the namespace and denies capabilities to what runs inside. An administrator
+  should review it and load it with `apparmor_parser`. Don't disable AppArmor, set
+  `kernel.apparmor_restrict_unprivileged_userns=0`, or add an unconfined `userns` profile for `bwrap`.
 - **Fragile by nature:** neither source is a documented public API. If a provider changes
   its wording or JSON, the script fails and the chip keeps its last numbers, dimmed and
   marked stale; fix the parsing in the script.

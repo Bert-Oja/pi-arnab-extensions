@@ -71,58 +71,105 @@ class ClaudeTests(unittest.TestCase):
         self.assertEqual(len(json.loads(done.stdout)["meters"]), 3)
 
 
+# A stand-in for `claude`: renews the login the way Claude does (write a new file, rename it over the old one) and
+# reports how much history it can see. It never contacts anything.
+FAKE_CLAUDE = """#!/usr/bin/env python3
+import os, pathlib
+config = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"])
+fresh = config / ".credentials.json.new"
+fresh.write_text("renewed")
+os.replace(fresh, config / ".credentials.json")
+print(f"history entries: {len(list((config / 'projects').iterdir()))}")
+"""
+
+
 class ClaudeIsolationTests(unittest.TestCase):
-    def run_usage(self, config: Path, inspect):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.root)], check=True))
+        self.config = self.root / "config"
+        self.config.mkdir()
+        (self.config / ".credentials.json").write_text("original")
+        history = self.root / "history"  # `projects` may be a link to another volume; the link stays put.
+        history.mkdir()
+        (history / "session.jsonl").write_text("{}")
+        (self.config / "projects").symlink_to(history)
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "claude").write_text(FAKE_CLAUDE)
+        (bin_dir / "claude").chmod(0o755)
+        self.env = {"CLAUDE_CONFIG_DIR": str(self.config), "PATH": f"{bin_dir}:/usr/bin:/bin"}
+
+    def test_only_the_history_is_covered_and_the_config_directory_stays_real(self):
         seen = {}
 
         def fake_run(command, **kwargs):
             seen["command"], seen["env"] = command, kwargs["env"]
-            seen["during"] = inspect(Path(kwargs["env"]["CLAUDE_CONFIG_DIR"])) if "CLAUDE_CONFIG_DIR" in kwargs["env"] else None
-            return subprocess.CompletedProcess(command, 0, stdout=CLAUDE_TEXT)
+            return subprocess.CompletedProcess(command, 0, stdout=CLAUDE_TEXT, stderr="")
 
-        env = {"CLAUDE_CONFIG_DIR": str(config), "ANTHROPIC_API_KEY": "kept-out-by-main"}
-        return claude.usage_text(env, fake_run), seen
+        text = claude.usage_text(self.env, fake_run, lambda name, path=None: "/usr/bin/bwrap")
+        self.assertEqual(text, CLAUDE_TEXT)
+        self.assertEqual(seen["command"], ["/usr/bin/bwrap", "--dev-bind", "/", "/", "--tmpfs", str(self.root / "history"),
+                                           "--die-with-parent", "--", "claude", "-p", "/usage", "--no-session-persistence"])
+        self.assertEqual(seen["env"], self.env, "same config directory, no throwaway login")
+        self.assertEqual(sorted(p.name for p in self.config.iterdir()), [".credentials.json", "projects"])
+        self.assertEqual((self.config / ".credentials.json").read_text(), "original", "never read, copied or replaced")
 
-    def test_only_the_login_is_linked_and_the_directory_is_removed(self):
-        with tempfile.TemporaryDirectory() as root:
-            config = Path(root)
-            (config / ".credentials.json").write_text("not-read")
-            (config / "projects").mkdir()
-            (config / "projects" / "session.jsonl").write_text("not-linked")
-            text, seen = self.run_usage(config, lambda d: ([p.name for p in d.iterdir()], (d / ".credentials.json").readlink()))
-            scratch = Path(seen["env"]["CLAUDE_CONFIG_DIR"])
-            self.assertEqual(text, CLAUDE_TEXT)
-            self.assertEqual(seen["command"], ["claude", "-p", "/usage", "--no-session-persistence"])
-            self.assertEqual(seen["during"], ([".credentials.json"], config / ".credentials.json"))
-            self.assertNotEqual(scratch, config)
-            self.assertFalse(scratch.exists())
-            self.assertEqual((config / ".credentials.json").read_text(), "not-read")
+    def test_an_atomic_login_renewal_lands_in_the_real_config_directory(self):
+        before = (self.config / ".credentials.json").stat().st_ino
 
-    def test_a_replaced_login_link_warns_and_an_untouched_one_does_not(self):
-        with tempfile.TemporaryDirectory() as root:
-            (Path(root) / ".credentials.json").write_text("not-read")
+        def run_inner(command, **kwargs):  # what Bubblewrap would execute, minus the namespace
+            inner = command[command.index("--") + 1:]
+            return subprocess.run(inner, **kwargs)
 
-            def replace(command, **kwargs):
-                link = Path(kwargs["env"]["CLAUDE_CONFIG_DIR"]) / ".credentials.json"
-                link.unlink()
-                link.write_text("renewed")
-                return subprocess.CompletedProcess(command, 0, stdout=CLAUDE_TEXT)
+        claude.usage_text(self.env, run_inner, lambda name, path=None: "/usr/bin/bwrap")
+        login = self.config / ".credentials.json"
+        self.assertEqual(login.read_text(), "renewed")
+        self.assertNotEqual(login.stat().st_ino, before)
+        self.assertFalse(login.is_symlink())
 
-            def keep(command, **kwargs):
-                return subprocess.CompletedProcess(command, 0, stdout=CLAUDE_TEXT)
+    def test_without_history_claude_runs_directly(self):
+        (self.config / "projects").unlink()
+        seen = {}
 
-            for run, warned in ((replace, True), (keep, False)):
-                err = io.StringIO()
-                with contextlib.redirect_stderr(err):
-                    claude.usage_text({"CLAUDE_CONFIG_DIR": root}, run)
-                self.assertEqual("was renewed" in err.getvalue(), warned)
-            self.assertEqual((Path(root) / ".credentials.json").read_text(), "not-read")
+        def fake_run(command, **kwargs):
+            seen["command"] = command
+            return subprocess.CompletedProcess(command, 0, stdout=CLAUDE_TEXT, stderr="")
 
-    def test_without_a_credentials_file_the_normal_directory_is_used(self):
-        with tempfile.TemporaryDirectory() as root:
-            _, seen = self.run_usage(Path(root), lambda d: None)
-            self.assertEqual(seen["env"]["CLAUDE_CONFIG_DIR"], root)
-            self.assertEqual(list(Path(root).iterdir()), [])
+        claude.usage_text(self.env, fake_run, lambda name, path=None: None)
+        self.assertEqual(seen["command"], ["claude", "-p", "/usage", "--no-session-persistence"])
+
+    def test_missing_bubblewrap_fails_clearly_without_running_claude(self):
+        def never(command, **kwargs):
+            raise AssertionError("must not run unisolated")
+
+        with self.assertRaisesRegex(SystemExit, r"Bubblewrap \(bwrap\) is needed.*README"):
+            claude.usage_text(self.env, never, lambda name, path=None: None)
+
+    def test_a_bubblewrap_start_failure_is_reported_and_claude_errors_are_not_mistaken_for_it(self):
+        def denied(command, **kwargs):
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="bwrap: setting up uid map: Permission denied\n")
+
+        with self.assertRaisesRegex(SystemExit, r"could not start: bwrap: setting up uid map: Permission denied; see .*README"):
+            claude.usage_text(self.env, denied, lambda name, path=None: "/usr/bin/bwrap")
+
+        def claude_failed(command, **kwargs):
+            return subprocess.CompletedProcess(command, 1, stdout="partial", stderr="Error: not logged in\n")
+
+        self.assertEqual(claude.usage_text(self.env, claude_failed, lambda name, path=None: "/usr/bin/bwrap"), "partial")
+
+    @unittest.skipUnless(Path("/usr/bin/bwrap").exists(), "needs Bubblewrap")
+    def test_real_bubblewrap_hides_history_and_keeps_a_renewal_or_fails_clearly(self):
+        try:
+            text = claude.usage_text(self.env)
+        except SystemExit as stopped:
+            # A host that restricts user namespaces (Ubuntu's default) must stop here, never run unisolated.
+            self.assertRegex(str(stopped), r"Bubblewrap could not start: bwrap: .*README")
+            self.assertEqual((self.config / ".credentials.json").read_text(), "original")
+            return
+        self.assertEqual(text.strip(), "history entries: 0")
+        self.assertEqual((self.config / ".credentials.json").read_text(), "renewed")
+        self.assertEqual([p.name for p in (self.root / "history").iterdir()], ["session.jsonl"])
 
 
 KIMI_JSON = {"usages": {"limit_5h": {"used_ratio": 0.25, "reset_time": "2026-12-03T03:30:00Z"}, "limit_7d": {"used_ratio": 0.5, "reset_time": "2026-12-06T01:00:00Z"}}}
