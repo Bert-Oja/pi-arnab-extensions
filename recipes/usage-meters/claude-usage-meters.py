@@ -73,25 +73,33 @@ def meters(text: str, now: datetime) -> dict:
 
 
 def usage_text(env: dict[str, str], run=subprocess.run, which=shutil.which) -> str:
-    """Runs `claude -p /usage` with the session history hidden by Bubblewrap.
+    """Runs `claude -p /usage` with the session history hidden by Bubblewrap (Linux only).
 
     `/usage` can scan the whole session history under the config directory's `projects/` before it answers;
     on a busy account that takes most of a minute. So run it in a private mount namespace where an empty tmpfs
-    covers just that directory. The real config directory stays writable: Claude renews the login by atomically
-    replacing `.credentials.json` rather than writing through a link, so a throwaway config directory would
-    lose the renewal. The login file is never read, copied or linked here.
+    covers just that directory. The real config directory stays writable: Claude can renew the login by
+    atomically replacing `.credentials.json` rather than writing through a link, so a throwaway config directory
+    could lose the renewal. The login file is never read, copied or linked here.
     """
     command = ["claude", "-p", "/usage", "--no-session-persistence"]
-    projects = Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    config = Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    projects = config / "projects"
     if projects.is_dir():  # With no history there is nothing to hide.
+        history, real_config = projects.resolve(), config.resolve()
+        if history == real_config or history in real_config.parents:
+            raise SystemExit(f"claude-usage-meters: {projects} resolves to the config directory or above it; refusing to hide that")
         bwrap = which("bwrap", path=env.get("PATH"))
         if not bwrap:
             raise SystemExit(f"claude-usage-meters: Bubblewrap (bwrap) is needed to hide {projects}; see {README}")
-        command = [bwrap, "--dev-bind", "/", "/", "--tmpfs", str(projects.resolve()), "--die-with-parent", "--", *command]
+        command = [bwrap, "--dev-bind", "/", "/", "--tmpfs", str(history), "--die-with-parent", "--", *command]
     result = run(command, cwd="/tmp", capture_output=True, text=True, timeout=120, env=env)
+    # Fixed messages only: the child's stderr may hold anything, and this ends up in the Console's log.
     if result.returncode and result.stderr.startswith("bwrap:"):
-        # For example "bwrap: setting up uid map: Permission denied" where AppArmor restricts user namespaces.
-        raise SystemExit(f"claude-usage-meters: Bubblewrap could not start: {result.stderr.strip()}; see {README}")
+        # Usually AppArmor restricting user namespaces (Ubuntu 23.10+). The fix is an admin-reviewed, enforcing
+        # profile such as Ubuntu's bwrap-userns-restrict, never disabling AppArmor or the restriction.
+        raise SystemExit(f"claude-usage-meters: Bubblewrap could not start (AppArmor may block it); see {README}")
+    if result.returncode:
+        raise SystemExit(f"claude-usage-meters: `claude -p /usage` failed with exit status {result.returncode}")
     return result.stdout
 
 

@@ -30,9 +30,10 @@ with `systemctl --user reload pi-team-console` or `kill -HUP`:
 - **Large Claude history:** `claude -p /usage` can scan its whole session history (`projects/` in
   the config directory) before it answers, so on a busy account the check can take most of a minute.
   The Claude script runs it under Bubblewrap with an empty, private tmpfs over just that directory.
-  Everything else, including the real config directory, stays as it is and writable, so a login
-  renewal during the check is kept. The script never reads, copies or links the login file. If
-  `bwrap` is missing or cannot start, the script fails with a message instead of running unisolated.
+  Everything else, including the real config directory, stays as it is and writable, so if Claude
+  renews the login during the check, the renewal is kept. The script never reads, copies or links
+  the login file. If `bwrap` is missing or cannot start, the script fails with a message instead of
+  running unisolated. That makes the Claude script Linux only; on macOS, adapt `usage_text` first.
 - **Ubuntu and AppArmor:** Ubuntu 23.10 and later restrict unprivileged user namespaces, so `bwrap`
   can fail with `setting up uid map: Permission denied`. Allow it with a narrow, enforcing AppArmor
   profile: for example Ubuntu's `bwrap-userns-restrict` from the `apparmor-profiles` package, which

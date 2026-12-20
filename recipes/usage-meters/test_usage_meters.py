@@ -150,13 +150,27 @@ class ClaudeIsolationTests(unittest.TestCase):
         def denied(command, **kwargs):
             return subprocess.CompletedProcess(command, 1, stdout="", stderr="bwrap: setting up uid map: Permission denied\n")
 
-        with self.assertRaisesRegex(SystemExit, r"could not start: bwrap: setting up uid map: Permission denied; see .*README"):
+        with self.assertRaises(SystemExit) as stopped:
             claude.usage_text(self.env, denied, lambda name, path=None: "/usr/bin/bwrap")
+        self.assertRegex(str(stopped.exception), r"Bubblewrap could not start \(AppArmor may block it\); see .*README")
+        self.assertNotIn("uid map", str(stopped.exception), "never forwards the child's stderr")
 
-        def claude_failed(command, **kwargs):
-            return subprocess.CompletedProcess(command, 1, stdout="partial", stderr="Error: not logged in\n")
+        def claude_failed(command, **kwargs):  # parseable output does not excuse a failed run
+            return subprocess.CompletedProcess(command, 1, stdout=CLAUDE_TEXT, stderr="secret-looking detail\n")
 
-        self.assertEqual(claude.usage_text(self.env, claude_failed, lambda name, path=None: "/usr/bin/bwrap"), "partial")
+        with self.assertRaises(SystemExit) as stopped:
+            claude.usage_text(self.env, claude_failed, lambda name, path=None: "/usr/bin/bwrap")
+        self.assertEqual(str(stopped.exception), "claude-usage-meters: `claude -p /usage` failed with exit status 1")
+
+    def test_history_that_resolves_to_the_config_directory_or_above_is_refused(self):
+        def never(command, **kwargs):
+            raise AssertionError("must not run")
+
+        for target in (self.config, self.root, Path("/")):
+            (self.config / "projects").unlink()
+            (self.config / "projects").symlink_to(target)
+            with self.assertRaisesRegex(SystemExit, "refusing to hide"):
+                claude.usage_text(self.env, never, lambda name, path=None: "/usr/bin/bwrap")
 
     @unittest.skipUnless(Path("/usr/bin/bwrap").exists(), "needs Bubblewrap")
     def test_real_bubblewrap_hides_history_and_keeps_a_renewal_or_fails_clearly(self):
@@ -164,7 +178,7 @@ class ClaudeIsolationTests(unittest.TestCase):
             text = claude.usage_text(self.env)
         except SystemExit as stopped:
             # A host that restricts user namespaces (Ubuntu's default) must stop here, never run unisolated.
-            self.assertRegex(str(stopped), r"Bubblewrap could not start: bwrap: .*README")
+            self.assertRegex(str(stopped), r"Bubblewrap could not start \(AppArmor may block it\); see .*README")
             self.assertEqual((self.config / ".credentials.json").read_text(), "original")
             return
         self.assertEqual(text.strip(), "history entries: 0")
