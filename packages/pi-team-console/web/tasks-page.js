@@ -25,11 +25,21 @@ function h(tag, props = {}, ...children) {
 	return el;
 }
 
+/** The assignee as the lists show it: a retired agent says so, because it has no entry to click. */
+const ownerText = (item) => (item.assignee ? `${item.assignee}${item.assigneeRetired ? " (retired)" : ""}` : "");
+
+/** A person named on a task: a button that selects their entry in the sidebar when there is one. */
+function personNode(name, key, retired) {
+	if (!name) return null;
+	const node = key ? h("button", { type: "button", class: "tp-agent", "data-agent": key, text: name }) : h("span", { text: name });
+	return retired ? h("span", {}, node, " ", h("span", { class: "tp-retired", text: "(retired)" })) : node;
+}
+
 function when(value) {
 	return typeof value === "string" && Number.isFinite(Date.parse(value)) ? h("time", { datetime: value, text: dateFormat.format(new Date(value)) }) : null;
 }
 
-export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
+export function createTasksPage({ onShow = () => {}, onHide = () => {}, onAgent = () => {} } = {}) {
 	const $ = (id) => document.getElementById(id);
 	const root = $("tasks-page");
 	const refs = {
@@ -99,7 +109,7 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 
 	function rowFor(task) {
 		const state = stateOf(task);
-		const meta = [STATUS_LABELS[state], task.assignee].filter(Boolean).join(" · ");
+		const meta = [STATUS_LABELS[state], ownerText(task)].filter(Boolean).join(" · ");
 		return h("li", {}, h("a", { class: `tp-row st-${state}`, href: hashFor(task.id), "data-task": task.id, "aria-current": task.id === selected ? "page" : false },
 			h("span", { class: "tp-glyph", "aria-hidden": "true", text: STATUS_GLYPHS[state] }),
 			h("span", { class: "tp-line" }, h("span", { class: "tp-id", text: idText(task.id) }), " ", h("span", { class: "tp-subject", text: task.subject })),
@@ -167,7 +177,7 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 	function linkItem(link) {
 		if (!link.subject) return h("li", { class: "tp-link hidden" }, h("span", { class: "tp-id", text: idText(link.id) }), h("span", { class: "tp-meta", text: "Not available to you" }));
 		const state = stateOf(link);
-		const meta = [STATUS_LABELS[state], link.assignee].filter(Boolean).join(" · ");
+		const meta = [STATUS_LABELS[state], ownerText(link)].filter(Boolean).join(" · ");
 		return h("li", { class: `tp-link st-${state}` }, h("a", { href: hashFor(link.id) }, h("span", { class: "tp-glyph", "aria-hidden": "true", text: STATUS_GLYPHS[state] }), " ",
 			h("span", { class: "tp-id", text: idText(link.id) }), " ", h("span", { text: link.subject })), h("span", { class: "tp-meta", text: meta }));
 	}
@@ -198,12 +208,12 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 		const state = stateOf(task);
 		const facts = h("dl", { class: "tp-facts" });
 		const fact = (label, value) => { if (value) facts.append(h("dt", { text: label }), h("dd", {}, value)); };
-		fact("Assigned to", task.assignee);
-		fact("Created by", task.createdBy);
+		fact("Assigned to", personNode(task.assignee, task.assigneeKey, task.assigneeRetired));
+		fact("Created by", personNode(task.createdBy, task.createdByKey, task.createdByRetired));
 		fact("Created", when(task.createdAt));
 		fact("Started", when(task.startedAt));
 		fact(task.status === "cancelled" ? "Cancelled" : "Closed", when(task.closedAt));
-		fact(task.status === "cancelled" ? "Cancelled by" : "Closed by", task.closedBy);
+		fact(task.status === "cancelled" ? "Cancelled by" : "Closed by", personNode(task.closedBy, task.closedByKey, task.closedByRetired));
 		const parts = [
 			back,
 			h("h3", { class: "tp-title" }, h("span", { class: "tp-id", text: idText(task.id) }), " ", h("span", { text: task.subject })),
@@ -428,6 +438,14 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 			else if (shown && hiddenAt && Date.now() - hiddenAt > REFRESH_AFTER_HIDDEN_MS) refresh();
 		});
 		$("tp-close").addEventListener("click", close);
+		// A name on a task selects that agent: the page closes and the chat shows them, as if picked from the sidebar.
+		refs.detail.addEventListener("click", (event) => {
+			const button = event.target.closest("button[data-agent]");
+			if (!button) return;
+			const key = button.dataset.agent;
+			close();
+			onAgent(key);
+		});
 		$("tp-refresh").addEventListener("click", refresh);
 		// On a phone the sidebar is a drawer: choosing a view or a status shows the result, so the drawer gets out of the way.
 		for (const link of [refs.navList, refs.navChart]) link.addEventListener("click", closeDrawer);

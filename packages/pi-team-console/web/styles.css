@@ -610,6 +610,9 @@ body.show-tasks :is(.agentbar, .tabs, main, .board, .terminal) { display:none !i
 .tp-detail { min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; padding:16px 24px 32px; }
 .tp-detail > * { max-width:760px; }
 .tp-empty { color:var(--muted); }
+.tp-agent { padding:0; border:0; background:none; color:var(--accent); font:inherit; text-align:left; text-decoration:underline; text-underline-offset:2px; cursor:pointer; }
+.tp-agent:hover { text-decoration-thickness:2px; }
+.tp-retired { color:var(--muted); font-size:12.5px; }
 .tp-dback { display:none; margin-bottom:8px; }
 .tp-title { margin:0 0 6px; font-size:19px; line-height:1.3; overflow-wrap:anywhere; }
 .tp-state { margin:0 0 10px; font-weight:600; }

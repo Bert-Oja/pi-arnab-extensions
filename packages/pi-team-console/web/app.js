@@ -34,6 +34,12 @@ const tasksPage = createTasksPage({
 		document.body.classList.remove("show-agents");
 	},
 	onHide: () => { if (active) onFeedShown(); },
+	// A name on a task: show that agent, expanded in the sidebar even when it is already the selected one.
+	onAgent: (key) => {
+		if (!store.agents.some((a) => a.key === key)) return;
+		if (key === store.selected) revealSidebarSelection(store.loaded);
+		selectAgent(key);
+	},
 });
 let modelSocketReady = false;
 const modelPicker = createModelPicker(send, (key, current) => {

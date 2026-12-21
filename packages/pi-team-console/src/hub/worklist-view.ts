@@ -33,6 +33,10 @@ export interface TaskViewer {
 	visible(owner: string): boolean;
 	/** The name to show for a visible assignee, when the hub knows one. */
 	name(owner: string): string | undefined;
+	/** The sidebar entry that selects this assignee, when the viewer has one. Only ever asked about visible assignees. */
+	key(owner: string): string | undefined;
+	/** A team agent that is no longer in the team registry. Only ever asked about visible assignees. */
+	retired(owner: string): boolean;
 }
 
 export class WorklistUnavailable extends Error {}
@@ -55,6 +59,7 @@ export interface TaskRow {
 	status: TaskStatus;
 	blocked: boolean;
 	assignee?: string;
+	assigneeRetired?: true;
 }
 export interface TaskCounts { all: number; open: number; blocked: number; pending: number; in_progress: number; completed: number; cancelled: number }
 export interface OwnerOption { id: string; name: string; count: number }
@@ -72,6 +77,7 @@ export interface TaskLink {
 	status?: TaskStatus;
 	blocked?: boolean;
 	assignee?: string;
+	assigneeRetired?: true;
 	/** For a prerequisite: it has not been completed, so it still holds this task back. */
 	holdsBack?: boolean;
 }
@@ -81,11 +87,18 @@ export interface TaskDetailResult {
 	status: TaskStatus;
 	blocked: boolean;
 	assignee?: string;
+	/** The sidebar entry for each person the viewer may select, and whether a named team agent has been retired. */
+	assigneeKey?: string;
+	assigneeRetired?: true;
 	createdBy?: string;
+	createdByKey?: string;
+	createdByRetired?: true;
 	createdAt: string;
 	startedAt?: string;
 	closedAt?: string;
 	closedBy?: string;
+	closedByKey?: string;
+	closedByRetired?: true;
 	description?: string;
 	result?: string;
 	truncated?: true;
@@ -211,7 +224,7 @@ export class WorklistView {
 			const tasks: TaskRow[] = page.map((row) => {
 				const assignee = this.label(String(row.assignee), visible, names);
 				return { id: Number(row.id), subject: clip(row.subject, SUBJECT_MAX) || "(untitled task)", status: row.status as TaskStatus, blocked: Number(row.blocked) === 1,
-					...(assignee ? { assignee } : {}) };
+					...(assignee ? { assignee } : {}), ...(assignee && viewer.retired(String(row.assignee)) ? { assigneeRetired: true as const } : {}) };
 			});
 			const counts = zero();
 			const tally = db.prepare(`SELECT t.status AS status, ${blockedSql("t")} AS blocked, count(*) AS n FROM tasks t WHERE ${base.join(" AND ")} GROUP BY 1, 2`).all(...baseParams) as Raw[];
@@ -284,6 +297,12 @@ export class WorklistView {
 				if (!viewer.visible(key)) return undefined;
 				return key.startsWith("@") ? "Unregistered session" : viewer.name(key) ?? "Team agent";
 			};
+			/** What a click on the person does, and whether to say they are retired. Only for people the viewer may see. */
+			const mark = (key: unknown, name: string | undefined): { key?: string; retired?: true } => {
+				if (typeof key !== "string" || !name) return {};
+				const entry = viewer.key(key);
+				return { ...(entry ? { key: entry } : {}), ...(viewer.retired(key) ? { retired: true as const } : {}) };
+			};
 			const links = (sql: string): { links: TaskLink[]; more: boolean } => {
 				const found = db.prepare(sql).all(id, LINKS_MAX + 1) as Raw[];
 				return {
@@ -293,7 +312,8 @@ export class WorklistView {
 						if (!visible.has(owner)) return { id: Number(link.id) };
 						const assignee = this.label(owner, visible, names);
 						return { id: Number(link.id), subject: clip(link.subject, SUBJECT_MAX) || "(untitled task)", status: link.status as TaskStatus,
-							blocked: Number(link.blocked) === 1, holdsBack: link.status !== "completed", ...(assignee ? { assignee } : {}) };
+							blocked: Number(link.blocked) === 1, holdsBack: link.status !== "completed", ...(assignee ? { assignee } : {}),
+							...(assignee && viewer.retired(owner) ? { assigneeRetired: true as const } : {}) };
 					}),
 				};
 			};
@@ -308,17 +328,24 @@ export class WorklistView {
 			};
 			const description = long(row.description), result = long(row.result);
 			const assignee = person(row.assignee), createdBy = person(row.creator), closedBy = person(row.closed_by);
+			const assigneeMark = mark(row.assignee, assignee), createdMark = mark(row.creator, createdBy), closedMark = mark(row.closed_by, closedBy);
 			return {
 				id,
 				subject: clip(row.subject, SUBJECT_MAX) || "(untitled task)",
 				status: row.status as TaskStatus,
 				blocked: Number(row.blocked) === 1,
 				...(assignee ? { assignee } : {}),
+				...(assigneeMark.key ? { assigneeKey: assigneeMark.key } : {}),
+				...(assigneeMark.retired ? { assigneeRetired: true as const } : {}),
 				...(createdBy ? { createdBy } : {}),
+				...(createdMark.key ? { createdByKey: createdMark.key } : {}),
+				...(createdMark.retired ? { createdByRetired: true as const } : {}),
 				createdAt: String(row.created_at),
 				...(typeof row.started_at === "string" ? { startedAt: row.started_at } : {}),
 				...(typeof row.closed_at === "string" ? { closedAt: row.closed_at } : {}),
 				...(closedBy ? { closedBy } : {}),
+				...(closedMark.key ? { closedByKey: closedMark.key } : {}),
+				...(closedMark.retired ? { closedByRetired: true as const } : {}),
 				...(description.text ? { description: description.text } : {}),
 				...(result.text ? { result: result.text } : {}),
 				...(description.truncated || result.truncated ? { truncated: true as const } : {}),

@@ -1254,7 +1254,15 @@ export class Hub {
 			const agent = known.get(owner.toLowerCase());
 			return agent ? (this.store.registeredAlias(agent.sessionId, agent.registryId) || agent.name).slice(0, 120) : undefined;
 		};
-		return { visible, name };
+		// The sidebar entry for an assignee is the one the viewer's own sidebar lists, so a click always has somewhere to go.
+		const listed = new Set(this.agentKeysFor(user));
+		const key = (owner: string): string | undefined => {
+			const entry = owner.startsWith("@") ? owner.slice(1) : known.get(owner.toLowerCase())?.sessionId;
+			return entry && listed.has(entry) ? entry : undefined;
+		};
+		// Retired: a named team agent the registry no longer lists. With the registry unreadable nothing can be said.
+		const retired = (owner: string): boolean => Boolean(this.options.registry) && this.registryHealthy && !owner.startsWith("@") && !known.has(owner.toLowerCase());
+		return { visible, name, key, retired };
 	}
 
 	private worklistApi(user: string, path: string, params: URLSearchParams, res: ServerResponse): void {

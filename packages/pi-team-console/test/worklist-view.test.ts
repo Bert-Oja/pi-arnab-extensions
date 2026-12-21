@@ -261,3 +261,39 @@ test("the chart refuses what it cannot answer, and needs a signed-in viewer", as
 		await fx.cleanup();
 	}
 });
+
+test("a name on a task carries the sidebar entry to select, and a retired agent says so instead", async () => {
+	const { fx, arnab, johnny } = await setup(JOHNNY_LIMITED);
+	try {
+		const shipping = await (await get(fx, arnab, "/3")).json();
+		assert.equal(shipping.assignee, "Fixture Lead");
+		assert.equal(shipping.assigneeKey, KEY, "the entry is the session key the sidebar uses, not the team agent id");
+		assert.equal(shipping.createdByKey, KEY);
+		assert.equal(shipping.assigneeRetired, undefined);
+		const retired = await (await get(fx, arnab, "/6")).json();
+		assert.equal(retired.assignee, "Retired Bot");
+		assert.equal(retired.assigneeRetired, true);
+		assert.equal(retired.assigneeKey, undefined, "a retired agent has no entry");
+		assert.equal(retired.createdByKey, KEY, "its creator is still reachable");
+		assert.equal(retired.createdByRetired, undefined);
+		const done = await (await get(fx, arnab, "/1")).json();
+		assert.equal(done.closedByKey, KEY);
+		const standalone = await (await get(fx, arnab, "/7")).json();
+		assert.equal(standalone.assignee, "Unregistered session");
+		assert.equal(standalone.assigneeRetired, undefined, "a session is not a retired team agent");
+		const list = await (await get(fx, arnab, "")).json();
+		assert.deepEqual(list.tasks.filter((task: { assigneeRetired?: true }) => task.assigneeRetired).map((task: { id: number }) => task.id), [6]);
+		assert.equal(shipping.blocks.find((link: { id: number }) => link.id === 6).assigneeRetired, true, "linked tasks say it too");
+		assert.equal(shipping.blockedBy.find((link: { id: number }) => link.id === 4).assigneeRetired, undefined);
+		// A viewer sees entries only for people he may see.
+		const review = await (await get(fx, johnny, "/2")).json();
+		assert.equal(review.assignee, "Fixture Ops");
+		assert.equal(review.assigneeKey, KEY2);
+		assert.equal(review.createdBy, undefined, "he may not see the lead, so neither the name");
+		assert.equal(review.createdByKey, undefined, "nor the entry");
+		assert.doesNotMatch(JSON.stringify(review), new RegExp(KEY), "the lead's session key is not disclosed");
+		assert.equal(JSON.stringify(await (await get(fx, johnny, "")).json()).includes("assigneeRetired"), false, "the retired agent's task is hidden from him");
+	} finally {
+		await fx.cleanup();
+	}
+});
