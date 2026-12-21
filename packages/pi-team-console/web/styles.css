@@ -708,7 +708,7 @@ body.show-tasks .tasks-nav { display:flex; flex-direction:column; gap:2px; paddi
 .viewsw-menu button { display:flex; align-items:center; gap:8px; width:100%; text-align:left; background:none; border:0; color:var(--text); font:inherit; font-weight:500; padding:8px 10px; border-radius:7px; cursor:pointer; }
 .viewsw-menu button:hover, .viewsw-menu button:focus-visible { background:var(--accent-bg); }
 .viewsw-menu button[aria-checked="true"] { color:var(--accent); background:var(--accent-bg); }
-.viewsw-note, .viewsw-check { margin-left:auto; padding-left:12px; color:var(--muted); font-size:13px; white-space:nowrap; }
+.viewsw-note { margin-left:auto; padding-left:12px; color:var(--muted); font-size:13px; white-space:nowrap; }
 .viewsw-note:not(:empty)::before { content:"● "; }
 .viewsw-note[data-level="needs"] { color:var(--flag); font-weight:600; }
 .viewsw-note[data-level="unread"] { color:var(--accent); }
