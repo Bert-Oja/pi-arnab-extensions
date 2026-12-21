@@ -73,6 +73,7 @@ test("team_reply routes direct replies with threading, validation, and delivery 
 	assert.ok(replyTool.promptGuidelines.some((line: string) => line.includes("normal assistant response is not delivered")));
 	assert.ok(tools.get("team_reply").promptGuidelines.some((line: string) => line.includes("Receipt alone does not require")));
 	assert.ok(tools.get("team_send_message").promptGuidelines.some((line: string) => line.includes("use team_reply")));
+	assert.ok(tools.get("team_send_message").promptGuidelines.some((line: string) => line.includes("not batches of repetitive items") && line.includes("fresh subagents") && line.includes("machine-parseable")));
 
 	const inline = await replyTool.execute("call-1", {
 		reply_to: original.metadata.id,

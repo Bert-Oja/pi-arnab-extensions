@@ -144,6 +144,8 @@ export function registerWorklistTools(pi: ExtensionAPI, getWorklist: (ctx: Exten
 		name: "TaskCreate",
 		label: "Create task",
 		description: 'Create a pending task. Assignee defaults to "self"; assigning to another agent, or making your task wait on theirs, notifies them and can wake an idle session.',
+		// Pi adds an identical guideline once, so it costs nothing extra beside agentic-team's team_send_message.
+		promptGuidelines: ["Give a permanent teammate ownership and decisions, not batches of repetitive items such as labeling, judging or bulk review. Run those as fresh subagents, one context per assignment, with an explicit model, each writing machine-parseable output such as JSON to its own path."],
 		parameters: createParams,
 		prepareArguments: beforeCoercion(createOptions),
 		async execute(_id, params, _signal, _onUpdate, ctx) {

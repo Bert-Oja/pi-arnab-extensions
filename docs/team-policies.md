@@ -20,6 +20,20 @@ An example instruction for a lead:
 > two options, explain the tradeoff and ask the release owner to decide. Do not
 > merge or release without the owner’s approval.
 
+## Keep permanent agents for judgment, not volume
+
+A permanent teammate is valuable because it knows its area and keeps track of
+the project. Repetitive work, such as labeling, judging or bulk review, wastes
+that. It occupies the agent for a long time, earlier items can influence later
+ones, and evidence can be lost when the conversation is compacted.
+
+Give repetitive items to fresh subagents instead, one context per assignment,
+with the model named explicitly. Have each one write machine-parseable output,
+such as JSON at a path set per instance, so results can be collected and
+checked automatically. The permanent agent plans the batch, checks the results
+and owns the conclusion. The `TaskCreate` and `team_send_message` tools carry
+the same reminder.
+
 ## Message the smallest audience that can act
 
 Use `team_search_agents` to find a particular teammate, or `team_list_agents`

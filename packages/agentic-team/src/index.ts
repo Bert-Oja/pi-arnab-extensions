@@ -610,6 +610,7 @@ export default function teamExtension(pi: ExtensionAPI) {
 		promptGuidelines: [
 			"When a response to a direct team message is requested or useful, use team_reply with reply_to instead of addressing a new message manually.",
 			"A normal assistant response is not delivered to the originating agent. Receipt alone does not require an acknowledgment.",
+			"Give a permanent teammate ownership and decisions, not batches of repetitive items such as labeling, judging or bulk review. Run those as fresh subagents, one context per assignment, with an explicit model, each writing machine-parseable output such as JSON to its own path.",
 		],
 		parameters: Type.Object({
 			to: Type.String({ description: "Recipient team agent UUID" }),

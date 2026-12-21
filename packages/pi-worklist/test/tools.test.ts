@@ -74,6 +74,7 @@ test("registers only the four tools and /tasks, with delegation guidance", () =>
 	assert.deepEqual([...commands.keys()], ["tasks"]);
 	for (const name of ["TaskCreate", "TaskUpdate"]) assert.match(tool(name).description, /notifies.*wake/);
 	assert.match(tool("TaskUpdate").description, /without calling TaskGet.*result.*complete or cancel/);
+	assert.match(tool("TaskCreate").promptGuidelines?.[0] ?? "", /not batches of repetitive items.*fresh subagents.*machine-parseable/);
 });
 
 test("TaskCreate and TaskUpdate normalize references and send only the supplied options", async () => {
