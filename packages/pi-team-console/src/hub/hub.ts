@@ -53,6 +53,8 @@ import { renderIndex, renderManifest } from "./branding.ts";
 import { browserTarget } from "./mount.ts";
 import { GOOGLE_FLOW_SECONDS, GoogleBindings, GoogleOAuth } from "./google-oauth.ts";
 import { scrubSecrets } from "./scrub.ts";
+import { LIST_LIMIT_MAX, TASK_FILTERS, WorklistUnavailable, WorklistView, parseSearch, worklistDatabasePath } from "./worklist-view.ts";
+import type { TaskFilter, TaskViewer } from "./worklist-view.ts";
 import { PushInputError, PushService } from "./push.ts";
 import type { PushCategory } from "./push.ts";
 import type { PushSender } from "./push.ts";
@@ -139,6 +141,8 @@ export interface HubOptions {
 	sessionLaunch?: typeof launchSession;
 	/** Tests can exercise the browser and ACL flow without a live tmux pane. */
 	terminalTransport?: TerminalTransport;
+	/** The Worklist database behind the Tasks page; tests point this at a disposable one. */
+	worklistPath?: string;
 }
 
 interface LiveAgent {
@@ -304,6 +308,7 @@ export class Hub {
 	private pruneTimer: NodeJS.Timeout | undefined;
 	private ephemeralTimer: NodeJS.Timeout | undefined;
 	private registryHealthy = false;
+	private worklistView: WorklistView | undefined;
 	private archivedRegistrations = new Map<string, Set<string>>();
 	private ephemeralPrune: Promise<string[]> | undefined;
 	private purging = new Map<string, Promise<void>>();
@@ -888,6 +893,11 @@ export class Hub {
 			const detail = isValidAgentKey(key) && id !== null ? this.taskDetails(user.id, key, id) : undefined;
 			return detail ? this.json(res, 200, detail) : this.json(res, 404, { error: "Not found" });
 		}
+		if ((path === "/api/worklist/tasks" || path.startsWith("/api/worklist/tasks/")) && req.method === "GET") {
+			const user = this.authenticate(req);
+			if (!user) return this.json(res, 401, { error: "Not signed in" });
+			return this.worklistApi(user.id, path, new URL(req.url!, "http://hub").searchParams, res);
+		}
 		if (path.startsWith("/api/image/") && req.method === "GET") {
 			const viewer = this.authenticate(req);
 			if (!viewer) return this.json(res, 401, { error: "Not signed in" });
@@ -1218,6 +1228,57 @@ export class Hub {
 			if (known.ephemeral || this.store.isPinned(user, key)) keys.add(key);
 		}
 		return [...keys].filter(isValidAgentKey).filter((key) => this.canSee(user, key));
+	}
+
+	/** Who may see whose tasks on the Tasks page: the viewer's access to the assignee decides, and nothing else. */
+	private taskViewer(user: string): TaskViewer {
+		const access = this.options.config.access;
+		const known = new Map<string, RegistryAgent>();
+		if (this.options.registry && this.registryHealthy) for (const agent of this.registry.values()) known.set(agent.registryId.toLowerCase(), agent);
+		const visible = (owner: string): boolean => {
+			if (!Object.hasOwn(this.options.config.users, user)) return false;
+			// A standalone session is named by its session key.
+			if (owner.startsWith("@")) return this.canSee(user, owner.slice(1));
+			const id = owner.toLowerCase();
+			const agent = known.get(id);
+			if (agent) return this.canSee(user, agent.sessionId);
+			// An archived agent's teams are unknown, so a team rule might hide it. It shows only if the viewer's explicit
+			// grant for that agent allows it, or no team the viewer has a rule for could take access away.
+			const grants = access.users[user];
+			const own = grants?.agent?.[id];
+			if (own) return atLeast(own, "view");
+			return atLeast(grants?.agents ?? access.default.agents ?? "chat", "view") && Object.values(grants?.teams ?? {}).every((level) => atLeast(level, "view"));
+		};
+		const name = (owner: string): string | undefined => {
+			const agent = known.get(owner.toLowerCase());
+			return agent ? (this.store.registeredAlias(agent.sessionId, agent.registryId) || agent.name).slice(0, 120) : undefined;
+		};
+		return { visible, name };
+	}
+
+	private worklistApi(user: string, path: string, params: URLSearchParams, res: ServerResponse): void {
+		this.worklistView ??= new WorklistView(this.options.worklistPath ?? worklistDatabasePath());
+		const viewer = this.taskViewer(user);
+		try {
+			if (path === "/api/worklist/tasks") {
+				const status = params.get("status") ?? "all";
+				if (!(TASK_FILTERS as readonly string[]).includes(status)) return this.json(res, 400, { error: "Unknown status" });
+				const before = params.get("before");
+				if (before !== null && !/^[1-9][0-9]{0,15}$/.test(before)) return this.json(res, 400, { error: "Invalid cursor" });
+				const requested = Number(params.get("limit") ?? 50);
+				const limit = Number.isInteger(requested) && requested >= 1 ? Math.min(requested, LIST_LIMIT_MAX) : 50;
+				const search = parseSearch(params.get("q") ?? "");
+				const owner = params.get("owner")?.toLowerCase();
+				const list = this.worklistView.list({ status: status as TaskFilter, ...search, ...(owner ? { owner } : {}), ...(before ? { before: Number(before) } : {}), limit }, viewer);
+				return this.json(res, 200, list);
+			}
+			const id = path.slice("/api/worklist/tasks/".length);
+			const detail = /^[1-9][0-9]{0,15}$/.test(id) && Number.isSafeInteger(Number(id)) ? this.worklistView.detail(Number(id), viewer) : undefined;
+			return detail ? this.json(res, 200, detail) : this.json(res, 404, { error: "Not found" });
+		} catch (error) {
+			if (error instanceof WorklistUnavailable) return this.json(res, 503, { error: error.message });
+			throw error;
+		}
 	}
 
 	private taskDetails(user: string, key: string, id: string): TaskDetailsView | undefined {

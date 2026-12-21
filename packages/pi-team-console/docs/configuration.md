@@ -229,7 +229,8 @@ who cannot see the agent is refused with the names of those who can, and
 `web_list_users` lists only the users who can see the asking agent. A person who
 may only view an agent still gets pushes for cards addressed to them. The
 `/api/image/<id>` route follows the same rule (images saved before access control
-had no owner and stay fetchable by their unguessable id).
+had no owner and stay fetchable by their unguessable id). The [Tasks page](using-the-console.md#browse-all-tasks)
+lists a task only to people who may view its assignee, and is checked on every request.
 
 ### Limit model switches per user
 

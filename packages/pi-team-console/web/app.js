@@ -2,7 +2,7 @@
 import { store, on, send, setSocket, selectAgent, selectedAgent, agentLabel, toast, setMarks, mergeMarks, noteAuthors } from "./store.js";
 import { esc, dur } from "./render.js";
 import { initSidebar, renderSidebar, revealSidebarSelection } from "./sidebar.js";
-import { catchUp, initFeed, onAroundWindow, onJumpFailed, onLiveMessage, onNewerPage, renderFeed, resetRead } from "./feed.js";
+import { catchUp, initFeed, onFeedShown, onAroundWindow, onJumpFailed, onLiveMessage, onNewerPage, renderFeed, resetRead } from "./feed.js";
 import { initBoard, renderBoard, renderTabs, switchView } from "./board.js";
 import { checkComposerSends, composerConnection, composerUser, initComposer, receiveSendResult, renderComposer } from "./composer.js";
 import { initViewport } from "./viewport.js";
@@ -18,6 +18,7 @@ import { createAgentActions } from "./agent-actions.js";
 import { createReloadAgents } from "./reload-agents.js";
 import { createLayoutEditor } from "./layout-editor.js";
 import { createTerminal } from "./terminal.js";
+import { createTasksPage } from "./tasks-page.js";
 import { appUrl, websocketUrl } from "./paths.js";
 
 const $ = (id) => document.getElementById(id);
@@ -26,6 +27,14 @@ const agentActions = createAgentActions();
 const reloadAgents = createReloadAgents(send, toast, agentActions);
 const layoutEditor = createLayoutEditor(send, toast, agentActions);
 const terminal = createTerminal(send);
+const tasksPage = createTasksPage({
+	// The page replaces the chat area. Leave the terminal and the phone's agent drawer behind, and put the chat back as it was.
+	onShow: () => {
+		if (document.body.classList.contains("show-terminal")) switchView("chat");
+		document.body.classList.remove("show-agents");
+	},
+	onHide: () => { if (active) onFeedShown(); },
+});
 let modelSocketReady = false;
 const modelPicker = createModelPicker(send, (key, current) => {
 	const a = selectedAgent();
@@ -423,6 +432,7 @@ function showApp(user) {
 	renderUser();
 	active = true;
 	renderAll();
+	tasksPage.sync();
 	connect();
 	syncPush();
 }
@@ -480,6 +490,7 @@ async function logout() {
 	resetSessionControls();
 	reloadAgents.reset();
 	layoutEditor.reset();
+	tasksPage.reset();
 	renderStatus();
 	await pushOffForSignOut();
 	await fetch(appUrl("api/logout"), { method: "POST" }).catch(() => {});
@@ -519,6 +530,11 @@ function wire() {
 		if (document.body.classList.toggle("show-agents")) leaveTerminal();
 	});
 	$("backdrop").addEventListener("click", () => document.body.classList.remove("show-agents"));
+	tasksPage.init();
+	$("tasksbtn").addEventListener("click", () => {
+		$("usermenu").hidden = true;
+		tasksPage.open();
+	});
 	$("me").addEventListener("click", (e) => {
 		if (e.target.closest("#usermenu")) return;
 		$("usermenu").hidden = !$("usermenu").hidden;

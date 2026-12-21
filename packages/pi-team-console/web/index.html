@@ -35,7 +35,9 @@
     <div class="spacer"><button class="statsbar" id="statsbar" hidden aria-haspopup="true" aria-label="Server status"></button></div>
     <div class="me" id="me">
       <span class="name" id="myname"></span><span class="avatar" id="myavatar"></span>
-      <div class="usermenu" id="usermenu" hidden><button id="pushbtn" hidden></button>
+      <div class="usermenu" id="usermenu" hidden>
+        <div class="menusec" role="group" aria-labelledby="views-label"><div class="phead" id="views-label">Views</div><button type="button" id="tasksbtn">☑ Tasks</button></div>
+        <button id="pushbtn" hidden></button>
         <div class="pushprefs" id="pushprefs" hidden>
           <div class="phead">Notify me about</div>
           <label><input type="checkbox" data-cat="review"> Reviews</label>
@@ -173,6 +175,29 @@
   </section>
 
   <section class="board" id="board"></section>
+
+  <!-- Every Worklist task, whoever owns it: a page of its own, not a view of the selected agent. -->
+  <section class="tasks-page" id="tasks-page" aria-labelledby="tp-title" hidden>
+    <div class="tp-head">
+      <button type="button" class="tp-icon" id="tp-close" aria-label="Close tasks">←</button>
+      <h2 id="tp-title" tabindex="-1">Tasks</h2>
+      <span class="tp-total" id="tp-total" role="status"></span>
+      <button type="button" class="tp-icon" id="tp-refresh" aria-label="Refresh tasks" title="Refresh">↻</button>
+    </div>
+    <div class="tp-body">
+      <div class="tp-listpane">
+        <div class="tp-tools">
+          <input type="search" id="tp-search" placeholder="Number or text" aria-label="Search tasks by number or text" autocomplete="off" spellcheck="false" enterkeyhint="search" maxlength="100">
+          <select id="tp-owner" aria-label="Assigned to"><option value="">All agents</option></select>
+        </div>
+        <div class="tp-chips" id="tp-chips" role="group" aria-label="Status"></div>
+        <ul class="tp-list" id="tp-list" aria-label="Tasks"></ul>
+        <p class="tp-note" id="tp-note" role="status"></p>
+        <button type="button" class="tp-more" id="tp-more" hidden>Load more</button>
+      </div>
+      <article class="tp-detail" id="tp-detail" aria-label="Task details"></article>
+    </div>
+  </section>
 
   <dialog class="reload-dialog" id="reload-dialog" aria-labelledby="reload-title" aria-describedby="reload-help">
     <h2 id="reload-title">Reload agents when idle</h2>
