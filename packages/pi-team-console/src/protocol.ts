@@ -265,6 +265,60 @@ export interface StatSource {
 /** Bounds the hub enforces, so a long config cannot take over the screen. */
 export const STAT_LIMITS = { sources: 12, pinned: 3, meters: 4, sourceLabel: 16, meterLabel: 24 } as const;
 
+// ─── Synthetic usage ─────────────────────────────────────────────────────────
+
+/** Quota windows from Synthetic's /v2/quotas API, kept to the fields the widget shows. */
+export interface SyntheticQuotas {
+	planWeeklyLimit?: {
+		nextRegenAt?: string;
+		percentRemaining: number;
+		nextRegenPercent?: number;
+	};
+	weeklyTokenLimit?: {
+		nextRegenAt?: string;
+		percentRemaining: number;
+		maxCredits?: string;
+		remainingCredits?: string;
+		nextRegenCredits?: string;
+	};
+	rollingFiveHourLimit?: {
+		nextTickAt?: string;
+		tickPercent?: number;
+		remaining: number;
+		max: number;
+		limited?: boolean;
+	};
+	subscription?: {
+		limit: number;
+		requests: number;
+		renewsAt?: string;
+	};
+}
+
+/** One model's token totals for a day, from the hub's own Pi session transcripts. */
+export interface SyntheticModelUsage {
+	model: string;
+	requests: number;
+	/** Input tokens not served from cache (cache writes included). */
+	input: number;
+	/** Input tokens served from the provider's cache (cache reads). */
+	cached: number;
+	output: number;
+}
+
+export interface SyntheticUsage {
+	/** Plan quota reported by a connected Synthetic agent, when one has answered. */
+	quota?: SyntheticQuotas;
+	/** Epoch ms when that quota snapshot was read from the API or a response header. */
+	quotaUpdatedAt?: number;
+	/** Local hub day the model totals cover (`YYYY-MM-DD`). */
+	day: string;
+	models: SyntheticModelUsage[];
+	totals: Omit<SyntheticModelUsage, "model">;
+	/** ISO time the hub last read the session transcripts. */
+	collectedAt: string;
+}
+
 /** Live status reported by the bridge (all optional; merged by the hub). */
 export interface AgentStatus {
 	/** The bridge supports the structured model picker. */
@@ -420,6 +474,8 @@ export type BridgeToHub =
 	| { type: "message"; role: "user" | "assistant" | "note"; text: string; author?: MessageAuthor; body?: string }
 	| { type: "tool"; label: string; toolCallId?: string; toolName?: string; detail?: string }
 	| { type: "toolModels"; toolCallId: string; models: string[] }
+	/** Synthetic quota snapshot read by this agent, relayed from the provider extension. */
+	| { type: "syntheticQuotas"; quotas: unknown; updatedAt: number }
 	| { type: "toolEnd"; toolCallId: string; isError?: boolean; durationMs?: number; /** team_reply: id of the agent the reply went to, from the tool result. */ target?: string }
 	/** web_request_review / web_highlight: post a card and mark it. Answered by `flagResult`. */
 	| { type: "flag"; requestId: string; kind: "flag" | "highlight"; title: string; details?: string; to?: string[] }
@@ -448,6 +504,7 @@ export type HubToBridge =
 	| ModelRequest
 	| ReloadAgent
 	| { type: "sessionClose"; requestId: string; expiresAt: number }
+	| { type: "requestSyntheticQuotas" }
 	| PromptFromWeb
 	| { type: "welcome"; protocol: number; capabilities?: { mermaid?: true } }
 	| { type: "error"; message: string }
@@ -560,6 +617,7 @@ export type HubToBrowser =
 	| { type: "agents"; agents: AgentSummary[]; teams: string[]; teamLayout?: TeamLayoutGroup[]; sessionControls?: { profiles: Array<{ id: string; label: string }> } }
 	| { type: "sessionControlResult"; requestId: string; action: "start" | "close"; ok: boolean; agentKey?: string; error?: string }
 	| { type: "stats"; sources: StatSource[] }
+	| { type: "syntheticUsage"; usage: SyntheticUsage | null }
 	| { type: "toolUpdate"; agentKey: string; messageId: string; tool: ToolInfo }
 	| {
 			type: "history";
@@ -591,6 +649,7 @@ export type BrowserToHub =
 	| { type: "closeSession"; requestId: string; agentKey: string }
 	| { type: "modelFavorite"; preset: ModelPreset; on: boolean }
 	| { type: "refreshStats" }
+	| { type: "refreshSyntheticUsage" }
 	| { type: "open"; agentKey: string }
 	| { type: "older"; agentKey: string; beforeSeq: number }
 	/** The messages after `afterSeq`, for scrolling down from a window in the middle of the history. */

@@ -41,6 +41,8 @@ import type {
 	ReloadAgentsRequest,
 	ReloadAgentsUpdate,
 	SessionCloseReply,
+	SyntheticQuotas,
+	SyntheticUsage,
 	TerminalRequest,
 	TerminalUpdate,
 	ToolInfo,
@@ -49,6 +51,8 @@ import type {
 import { cleanWorklistTaskDetails } from "../task-details.ts";
 import { StatsRunner } from "./stats.ts";
 import type { RunSource } from "./stats.ts";
+import { SyntheticUsageCollector, cleanSyntheticQuotas, emptyDailyUsage } from "./synthetic-usage.ts";
+import type { SyntheticDailyUsage } from "./synthetic-usage.ts";
 import { renderIndex, renderManifest } from "./branding.ts";
 import { browserTarget } from "./mount.ts";
 import { GOOGLE_FLOW_SECONDS, GoogleBindings, GoogleOAuth } from "./google-oauth.ts";
@@ -134,6 +138,10 @@ export interface HubOptions {
 	fontsDir?: string;
 	/** Reads a stats source; tests inject a fake. */
 	statsRun?: RunSource;
+	/** Pi sessions directory used for the daily Synthetic usage totals; tests point this at a disposable one. */
+	syntheticSessionsDir?: string;
+	/** Clock for the Synthetic usage collector and quota pacing; tests inject one. */
+	now?: () => number;
 	/** Sends a Web Push; tests inject a fake. */
 	pushSend?: PushSender;
 	/** Push service host suffixes a subscription may use; tests add a local one. */
@@ -323,6 +331,16 @@ export class Hub {
 	private closingBridges = new Map<string, Promise<void>>();
 	private stopped = false;
 	private stats: StatsRunner;
+	private readonly now: () => number;
+	private readonly syntheticUsage: SyntheticUsageCollector;
+	private dailyUsage?: SyntheticDailyUsage;
+	private quota?: { quotas: SyntheticQuotas; updatedAt: number };
+	private quotaReporter?: string;
+	private quotaProbeIndex = 0;
+	private lastQuotaRequest = Number.NEGATIVE_INFINITY;
+	private usageTimer: NodeJS.Timeout | undefined;
+	private usageRunning: Promise<void> | undefined;
+	private lastUsagePublished = "";
 	private push: PushService | undefined;
 	private google: GoogleOAuth | undefined;
 	private teamLayout: TeamLayout | undefined;
@@ -345,6 +363,11 @@ export class Hub {
 		// reaches prefixed URLs, so give the new scope an independent name.
 		this.cookieName = basePath === "/" ? COOKIE_NAME : `${COOKIE_NAME}_${createHash("sha256").update(basePath).digest("hex").slice(0, 16)}`;
 		this.stats = this.newStatsRunner();
+		this.now = options.now ?? Date.now;
+		this.syntheticUsage = new SyntheticUsageCollector({
+			...(options.syntheticSessionsDir ? { sessionsDir: options.syntheticSessionsDir } : {}),
+			now: this.now,
+		});
 		this.throttle = options.throttle ?? new LoginThrottle();
 		this.store = new HubStore(options.paths, options.config.history.maxMessagesPerAgent);
 		this.sessions = new SessionStore(options.paths.sessionsFile);
@@ -670,6 +693,7 @@ export class Hub {
 		this.startingSession?.ready(false);
 		for (const pending of this.pendingCloses.values()) pending.finish("The hub is stopping.");
 		for (const timer of [this.heartbeat, this.registryTimer, this.agentsTimer, this.pruneTimer, this.ephemeralTimer]) if (timer) clearTimeout(timer);
+		this.stopSyntheticUsageTimer();
 		this.stats.stop();
 		const httpClosed = new Promise<void>((done) => (this.httpServer ? this.httpServer.close(() => done()) : done()));
 		this.httpServer?.closeAllConnections();
@@ -1669,6 +1693,17 @@ export class Hub {
 				if (registered) this.reloadQueue.reply({ key, pid: agent.pid, registryId: registered.registryId }, ws, message);
 				return undefined;
 			}
+			case "syntheticQuotas": {
+				const quotas = cleanSyntheticQuotas(message.quotas);
+				const updatedAt = typeof message.updatedAt === "number" && Number.isFinite(message.updatedAt) && message.updatedAt > 0 ? message.updatedAt : 0;
+				if (!quotas || !updatedAt) return undefined;
+				if (!this.quota || updatedAt >= this.quota.updatedAt) {
+					this.quota = { quotas, updatedAt };
+					this.quotaReporter = key;
+					this.publishSyntheticUsage();
+				}
+				return undefined;
+			}
 			case "message": {
 				if (!(await this.recordable(key))) return undefined;
 				if (typeof message.text !== "string" || !message.text.trim()) return undefined;
@@ -2269,6 +2304,9 @@ export class Hub {
 			this.send(ws, { type: "stats", sources: this.stats.snapshot() });
 			this.stats.setViewers(this.browsers.size);
 		}
+		const usage = this.syntheticUsageView();
+		if (usage) this.send(ws, { type: "syntheticUsage", usage });
+		if (this.browsers.size === 1) this.startSyntheticUsage();
 		ws.on("pong", () => {
 			browser.alive = true;
 		});
@@ -2291,6 +2329,7 @@ export class Hub {
 			this.closeModelRequests(ws);
 			this.browsers.delete(browser);
 			this.stats.setViewers(this.browsers.size);
+			if (this.browsers.size === 0) this.stopSyntheticUsageTimer();
 		});
 		ws.on("error", () => undefined);
 	}
@@ -2298,6 +2337,77 @@ export class Hub {
 	private broadcastStats(): void {
 		const message: HubToBrowser = { type: "stats", sources: this.stats.snapshot() };
 		for (const browser of this.browsers) this.send(browser.ws, message);
+	}
+
+	/** The quota plus today's per-model totals; null until there is anything to show. */
+	private syntheticUsageView(): SyntheticUsage | null {
+		if (!this.dailyUsage && !this.quota) return null;
+		const daily = this.dailyUsage ?? emptyDailyUsage(this.now());
+		return {
+			day: daily.day,
+			models: daily.models,
+			totals: daily.totals,
+			collectedAt: daily.collectedAt,
+			...(this.quota ? { quota: this.quota.quotas, quotaUpdatedAt: this.quota.updatedAt } : {}),
+		};
+	}
+
+	private publishSyntheticUsage(): void {
+		const usage = this.syntheticUsageView();
+		// collectedAt moves on every scan; only a real change is worth a broadcast.
+		const key = usage ? JSON.stringify({ day: usage.day, models: usage.models, totals: usage.totals, quota: usage.quota, quotaUpdatedAt: usage.quotaUpdatedAt }) : "null";
+		if (key === this.lastUsagePublished) return;
+		this.lastUsagePublished = key;
+		const message: HubToBrowser = { type: "syntheticUsage", usage };
+		for (const browser of this.browsers) this.send(browser.ws, message);
+	}
+
+	private startSyntheticUsage(): void {
+		if (this.usageTimer) return;
+		void this.refreshSyntheticUsage(true);
+		this.usageTimer = setInterval(() => void this.refreshSyntheticUsage(), 30_000);
+		this.usageTimer.unref();
+	}
+
+	private stopSyntheticUsageTimer(): void {
+		if (this.usageTimer) clearInterval(this.usageTimer);
+		this.usageTimer = undefined;
+	}
+
+	private refreshSyntheticUsage(requestQuota = false): Promise<void> {
+		if (this.usageRunning) {
+			if (requestQuota) this.maybeRequestQuotas(true);
+			return this.usageRunning;
+		}
+		this.usageRunning = (async () => {
+			try {
+				this.dailyUsage = await this.syntheticUsage.snapshot();
+				this.publishSyntheticUsage();
+			} catch (error) {
+				console.error("[pi-team-console] synthetic usage scan failed:", error instanceof Error ? error.message : String(error));
+			}
+			this.maybeRequestQuotas(requestQuota);
+		})().finally(() => {
+			this.usageRunning = undefined;
+		});
+		return this.usageRunning;
+	}
+
+	/** Asks one connected bridge to refresh Synthetic quotas; the provider extension answers over pi.events. */
+	private maybeRequestQuotas(force: boolean): void {
+		const now = this.now();
+		// Automatic checks every five minutes; a person pressing refresh is still held to five seconds.
+		if (now - this.lastQuotaRequest < (force ? 5_000 : 300_000)) return;
+		const live = [...this.live.entries()]
+			.filter(([, agent]) => agent.ws.readyState === WebSocket.OPEN)
+			.sort(([a], [b]) => a.localeCompare(b));
+		if (live.length === 0) return;
+		let target = this.quotaReporter ? this.live.get(this.quotaReporter) : undefined;
+		if (target && target.ws.readyState !== WebSocket.OPEN) target = undefined;
+		if (!target) target = live[this.quotaProbeIndex++ % live.length]?.[1];
+		if (!target) return;
+		this.lastQuotaRequest = now;
+		this.send(target.ws, { type: "requestSyntheticQuotas" });
 	}
 
 	private async queueBrowserSend(browser: BrowserConn, message: Extract<BrowserToHub, { type: "send" | "sendStatus" }>): Promise<void> {
@@ -2451,6 +2561,10 @@ export class Hub {
 					this.stats.refresh();
 					this.send(browser.ws, { type: "stats", sources: this.stats.snapshot() });
 				}
+				return;
+			}
+			case "refreshSyntheticUsage": {
+				void this.refreshSyntheticUsage(true);
 				return;
 			}
 			case "open": {

@@ -365,6 +365,32 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		attempt(0);
 	}
 
+	// ── Synthetic quotas (optional: only when @aliou/pi-synthetic is loaded) ───
+
+	/** Relays a quota snapshot to the hub; the API key never leaves this process. */
+	function forwardSyntheticQuotas(snapshot: unknown): void {
+		if (!snapshot || typeof snapshot !== "object") return;
+		const data = snapshot as { quotas?: unknown; updatedAt?: unknown };
+		if (!data.quotas || typeof data.quotas !== "object" || typeof data.updatedAt !== "number" || !Number.isFinite(data.updatedAt)) return;
+		client?.send({ type: "syntheticQuotas", quotas: data.quotas, updatedAt: data.updatedAt });
+	}
+
+	function readSyntheticQuotas(): void {
+		try {
+			pi.events.emit("synthetic:quotas:read", { respond: (snapshot: unknown) => forwardSyntheticQuotas(snapshot) });
+		} catch {
+			// The Synthetic provider extension is not loaded in this session.
+		}
+	}
+
+	function requestSyntheticQuotas(): void {
+		try {
+			pi.events.emit("synthetic:quotas:request", {});
+		} catch {
+			// The Synthetic provider extension is not loaded in this session.
+		}
+	}
+
 	// Pi unsubscribes every pi.events.on handler of a runtime on /reload, so
 	// subscriptions are made fresh in each runtime and released on shutdown.
 	function subscribeBus(): void {
@@ -490,6 +516,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 			}),
 		);
 		responseUnsubscribers.push(pi.events.on("pi-background-tasks:terminal:v1", () => void refreshCounts()));
+		responseUnsubscribers.push(pi.events.on("synthetic:quotas:updated", (event: AnyCtx) => forwardSyntheticQuotas(event)));
 	}
 
 	function unsubscribeBus(): void {
@@ -679,6 +706,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 			onModelRequest: (request) => void handleModelRequest(request),
 			onSessionClose: (requestId, expiresAt, current) => void handleSessionClose(requestId, expiresAt, current),
 			onReloadAgent: handleMaintenanceReload,
+			onQuotasRequest: requestSyntheticQuotas,
 			onConnectionChange: (connected) => {
 				if (ctx.hasUI) ctx.ui.setStatus("pi-team-console", connected ? "🌐 web" : "🌐 web (waiting for hub)");
 				if (connected) onConnected();
@@ -710,6 +738,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		// A prompt may have opened or closed between the hello snapshot and welcome.
 		pushStatus();
 		registerWebTools();
+		readSyntheticQuotas();
 		const ack = Reflect.get(globalThis, RELOAD_ACK_KEY) as { sessionId: string } | undefined;
 		if (ack && ack.sessionId === sessionId) {
 			Reflect.deleteProperty(globalThis, RELOAD_ACK_KEY);
