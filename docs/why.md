@@ -2,7 +2,7 @@
 
 *Arnab · December 2026*
 
-Working with one coding agent in a terminal is easy. What gets tedious is keeping several agents up to date on each other's work.
+Working with one coding agent in a terminal is easy for a simple task. What gets tedious is keeping several agents up to date on each other's work.
 
 Even a moderately complex project can involve several ML research problems, a few large services and the infrastructure they run on. Each area takes time to understand. I wanted agents to specialize and talk to each other when their work overlapped.
 
