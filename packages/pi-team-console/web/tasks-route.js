@@ -15,6 +15,29 @@ const CHIP_LABELS = { all: "All", open: "Open", blocked: "Blocked", completed: "
 
 export const emptyFilters = () => ({ status: "all", q: "", owner: "" });
 
+// What the page reopens on: the view, the status chip and the chart's period last used in this browser.
+// Search text, the agent and the task being read are left out, so a return visit never starts on a narrowed list.
+export const MEMORY_KEY = "pi-team-console.tasks";
+export const DEFAULT_MEMORY = { view: "list", status: "open", range: DEFAULT_RANGE };
+
+/** The saved choice, or the default when there is none or it is not usable. Each part is checked on its own. */
+export function readMemory(raw) {
+	let saved;
+	try { saved = JSON.parse(raw ?? "null"); } catch { saved = null; }
+	if (!saved || typeof saved !== "object") return { ...DEFAULT_MEMORY };
+	return {
+		view: saved.view === "chart" || saved.view === "list" ? saved.view : DEFAULT_MEMORY.view,
+		status: STATUSES.includes(saved.status) ? saved.status : DEFAULT_MEMORY.status,
+		range: RANGES.includes(saved.range) ? saved.range : DEFAULT_MEMORY.range,
+	};
+}
+
+/** Where opening the Tasks page from the menu goes. */
+export function memoryHash(memory) {
+	const filters = { ...emptyFilters(), status: memory.status };
+	return memory.view === "chart" ? chartHash(filters, memory.range) : routeHash(null, filters);
+}
+
 /** The route a hash names, or null when it is not the Tasks page. Unknown or malformed parts fall back to defaults. */
 export function parseRoute(hash) {
 	const match = /^#\/tasks(?:\/([^?]*))?(?:\?(.*))?$/.exec(typeof hash === "string" ? hash : "");

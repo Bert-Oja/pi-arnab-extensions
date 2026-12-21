@@ -4,7 +4,7 @@
 // Elements are built with textContent, so nothing a task says can inject markup.
 import { appUrl } from "./paths.js";
 import { LAYERS, dataTable, drawChart, totalOf } from "./tasks-chart.js";
-import { DEFAULT_RANGE, RANGES, STATUS_GLYPHS, STATUS_LABELS, STATUSES, chartHash, chipCount, chipLabel, emptyFilters, idText, listParams, parseRoute, routeHash, statsParams, stateOf, summaryText } from "./tasks-route.js";
+import { DEFAULT_RANGE, MEMORY_KEY, RANGES, STATUS_GLYPHS, STATUS_LABELS, STATUSES, chartHash, chipCount, chipLabel, emptyFilters, idText, listParams, memoryHash, parseRoute, readMemory, routeHash, statsParams, stateOf, summaryText } from "./tasks-route.js";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const SEARCH_DELAY_MS = 250;
@@ -62,6 +62,14 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {}, onAgent 
 	let loadingKey = "";
 	let detail = { id: 0, data: null, error: "", loading: false };
 	let listCall, detailCall, searchTimer, hiddenAt = 0;
+
+	// Remember what was last looked at, so the next visit starts there. Storage can be unavailable; then every visit starts on the default.
+	const remember = () => {
+		try { localStorage.setItem(MEMORY_KEY, JSON.stringify({ view, status: filters.status, range })); } catch { /* not kept */ }
+	};
+	const remembered = () => {
+		try { return readMemory(localStorage.getItem(MEMORY_KEY)); } catch { return readMemory(null); }
+	};
 
 	const hashFor = (id) => routeHash(id, filters);
 	const currentHash = () => (view === "chart" ? chartHash(filters, range) : hashFor(selected));
@@ -337,6 +345,7 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {}, onAgent 
 		filters = route.filters;
 		view = route.view === "chart" ? "chart" : "list";
 		if (route.range) range = route.range;
+		remember();
 		selected = view === "list" ? route.id ?? undefined : undefined;
 		missing = view === "list" && route.id === null;
 		root.classList.toggle("has-task", view === "list" && route.id !== undefined);
@@ -402,13 +411,14 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {}, onAgent 
 	}
 
 	function open() {
-		location.hash = routeHash(null, shown ? filters : emptyFilters());
+		location.hash = shown ? routeHash(null, filters) : memoryHash(remembered());
 	}
 
 	/** Filters change the address in place, so Back still leaves the page and does not step through every keystroke. */
 	function changeFilters(change) {
 		const ownerChanged = change.owner !== undefined && change.owner !== filters.owner;
 		filters = { ...filters, ...change };
+		remember();
 		history.replaceState(null, "", currentHash());
 		showView();
 		void loadList();
@@ -419,6 +429,7 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {}, onAgent 
 	function changeRange(next) {
 		if (!RANGES.includes(next) || next === range) return;
 		range = next;
+		remember();
 		history.replaceState(null, "", currentHash());
 		showView();
 		void loadStats();

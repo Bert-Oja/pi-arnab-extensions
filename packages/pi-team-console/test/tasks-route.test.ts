@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 // @ts-expect-error The browser modules are plain JavaScript without type declarations.
-import { chartHash, chipCount, chipLabel, chipText, emptyFilters, listParams, parseRoute, routeHash, statsParams, stateOf, summaryText } from "../web/tasks-route.js";
+import { chartHash, chipCount, chipLabel, chipText, DEFAULT_MEMORY, emptyFilters, listParams, memoryHash, parseRoute, readMemory, routeHash, statsParams, stateOf, summaryText } from "../web/tasks-route.js";
 
 const OWNER = "00000000-0000-4000-8000-000000000001";
 
@@ -91,4 +91,26 @@ test("a status shows as a label and a count, with no count until one is known", 
 	assert.equal(chipCount("open", { open: 6 }), 6);
 	assert.equal(chipCount("open", null), null);
 	assert.equal(chipCount("open", {}), null);
+});
+
+test("with nothing remembered the page opens on the open tasks list", () => {
+	assert.deepEqual(readMemory(null), DEFAULT_MEMORY);
+	assert.deepEqual(DEFAULT_MEMORY, { view: "list", status: "open", range: "21" });
+	assert.equal(memoryHash(readMemory(null)), "#/tasks?status=open");
+});
+
+test("what was last looked at is what the page opens on", () => {
+	assert.equal(memoryHash(readMemory(JSON.stringify({ view: "chart", status: "open", range: "90" }))), "#/tasks/chart?status=open&days=90");
+	assert.equal(memoryHash(readMemory(JSON.stringify({ view: "chart", status: "all", range: "21" }))), "#/tasks/chart");
+	assert.equal(memoryHash(readMemory(JSON.stringify({ view: "list", status: "all", range: "90" }))), "#/tasks", "All is remembered too");
+	assert.equal(memoryHash(readMemory(JSON.stringify({ view: "list", status: "blocked", range: "14" }))), "#/tasks?status=blocked");
+});
+
+test("a damaged or foreign saved value falls back one part at a time and carries no search or agent", () => {
+	assert.deepEqual(readMemory("{not json"), DEFAULT_MEMORY);
+	assert.deepEqual(readMemory("42"), DEFAULT_MEMORY);
+	assert.deepEqual(readMemory(JSON.stringify({ view: "grid", status: "bogus", range: "7" })), DEFAULT_MEMORY);
+	assert.deepEqual(readMemory(JSON.stringify({ view: "chart", status: "bogus", range: "90" })), { view: "chart", status: "open", range: "90" });
+	const hash = memoryHash(readMemory(JSON.stringify({ view: "list", status: "open", range: "21", q: "secret", owner: OWNER })));
+	assert.doesNotMatch(hash, /secret|owner/);
 });
