@@ -15,6 +15,7 @@ function renderer() {
 		runInContext(vendor, ctx);
 	} });
 	runInContext(worker, ctx);
+	assert.equal((posted as { ready?: unknown } | undefined)?.ready, true, "the worker says when the library has loaded, so a diagram's time limit starts after it");
 	return async (source: unknown) => {
 		await self.onmessage({ data: source });
 		return posted;

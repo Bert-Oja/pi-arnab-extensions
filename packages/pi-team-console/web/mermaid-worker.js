@@ -13,6 +13,8 @@ mermaid.initialize({
 	linkSchemes: [],
 	limits: { maxSourceLength: MAX_SOURCE, maxNodes: 120, maxEdges: 160, maxDepth: 12, maxOutputLength: MAX_SVG, maxLayoutWork: 150_000 },
 });
+// The library is loaded: from here on each diagram has its own short time limit.
+self.postMessage({ ready: true });
 
 self.onmessage = async ({ data }) => {
 	let svg = null;

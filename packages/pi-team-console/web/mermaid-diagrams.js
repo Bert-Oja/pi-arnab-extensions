@@ -3,29 +3,66 @@ import { enableInlineMermaidZoom, enableMermaidZoom, mermaidControlIcon, mermaid
 
 const MAX_SOURCE = 8_000;
 const MAX_SVG = 256_000;
-const TIMEOUT_MS = 5_000;
+// Loading the library (2.6 MB, downloaded and started once per page) gets a generous allowance of its own;
+// a diagram's limit starts only after that. A diagram that runs out of time is not remembered as failed, so it is
+// tried again when the chat next redraws.
+const LOAD_TIMEOUT_MS = 60_000;
+const RENDER_TIMEOUT_MS = 10_000;
+// Start drawing a little before a diagram scrolls into view.
+const LOOKAHEAD = "600px 0px";
 const CACHE_MAX = 24;
 const cache = new Map();
 const visible = new Set();
 const stateKeys = new WeakMap();
 const views = new Map();
-let worker, observer, active = false, resized, dialog;
+let worker, ready, observer, active = false, resized, dialog;
 
-function fromWorker(source) {
+/** Timings for debugging slow diagrams. Debug level: hidden unless the developer tools show verbose messages. */
+const log = (...parts) => console.debug("[mermaid]", ...parts);
+const since = (start) => `${Math.round(performance.now() - start)} ms`;
+
+function stopWorker(current) {
+	current.onmessage = current.onerror = current.onmessageerror = null;
+	current.terminate();
+	if (worker === current) worker = ready = undefined;
+}
+
+/** Start the worker and load the library, once. Resolves false if it cannot start. */
+function startWorker() {
+	if (ready) return ready;
+	const start = performance.now();
+	try { worker = new Worker(new URL("./mermaid-worker.js", import.meta.url)); }
+	catch { return Promise.resolve(false); }
+	const current = worker;
+	ready = new Promise((resolve) => {
+		const timeout = setTimeout(() => { log(`library did not load within ${LOAD_TIMEOUT_MS / 1000} s`); stopWorker(current); resolve(false); }, LOAD_TIMEOUT_MS);
+		current.onmessage = ({ data }) => {
+			if (!data?.ready) return;
+			clearTimeout(timeout);
+			current.onmessage = null;
+			log(`library ready in ${since(start)}`);
+			resolve(true);
+		};
+		current.onmessageerror = current.onerror = () => { clearTimeout(timeout); log("library failed to load"); stopWorker(current); resolve(false); };
+	});
+	return ready;
+}
+
+/** One diagram: its SVG or null, and whether to try again later (the worker failed rather than the diagram). */
+async function fromWorker(source) {
+	if (!await startWorker() || !worker) return { svg: null, retry: true };
+	const current = worker;
 	return new Promise((resolve) => {
-		try { worker ??= new Worker(new URL("./mermaid-worker.js", import.meta.url)); }
-		catch { resolve(null); return; }
-		const current = worker;
-		const finish = (svg, restart = false) => {
+		const finish = (result, stop = false) => {
 			clearTimeout(timeout);
 			current.onmessage = current.onerror = current.onmessageerror = null;
-			if (restart) { current.terminate(); worker = undefined; }
-			resolve(svg);
+			if (stop) stopWorker(current);
+			resolve(result);
 		};
-		const timeout = setTimeout(() => finish(null, true), TIMEOUT_MS);
-		current.onmessage = ({ data }) => finish(data);
-		current.onmessageerror = current.onerror = () => finish(null, true);
-		try { current.postMessage(source); } catch { finish(null, true); }
+		const timeout = setTimeout(() => finish({ svg: null, retry: true }, true), RENDER_TIMEOUT_MS);
+		current.onmessage = ({ data }) => finish({ svg: typeof data === "string" ? data : null, retry: false });
+		current.onmessageerror = current.onerror = () => finish({ svg: null, retry: true }, true);
+		try { current.postMessage(source); } catch { finish({ svg: null, retry: true }, true); }
 	});
 }
 
@@ -192,16 +229,25 @@ async function next() {
 		if (!pre.isConnected) continue;
 		observer.unobserve(pre);
 		const source = pre.textContent;
+		let result = cache.get(source);
 		if (!cache.has(source)) {
 			active = true;
-			let result = null;
-			try { result = image(await fromWorker(source)); } catch { /* Retain the original source. */ }
-			cache.set(source, result);
-			if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+			const start = performance.now();
+			let outcome = { svg: null, retry: false };
+			result = null;
+			try {
+				outcome = await fromWorker(source);
+				result = outcome.svg ? image(outcome.svg) : null;
+			} catch { /* Retain the original source. */ }
+			if (!outcome.retry) {
+				cache.set(source, result);
+				if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+			}
+			log(`diagram ${result ? "drawn" : outcome.retry ? "not drawn in time, will retry" : "kept as source"} in ${since(start)}`);
 			active = false;
 		}
 		if (pre.isConnected) {
-			display(pre, cache.get(source));
+			display(pre, result);
 			resized?.();
 		}
 	}
@@ -229,7 +275,10 @@ export function renderMermaid(feed, onResize) {
 	resized = onResize;
 	if (typeof IntersectionObserver !== "function" || typeof Worker !== "function") return;
 	const ordinals = new Map();
-	for (const pre of feed.querySelectorAll("pre[data-mermaid-source]")) {
+	const pending = feed.querySelectorAll("pre[data-mermaid-source]");
+	// Load the library as soon as a diagram is in the chat, not when the first one scrolls into view.
+	if (pending.length) void startWorker();
+	for (const pre of pending) {
 		const message = pre.closest("[data-mid]")?.dataset.mid;
 		if (message) {
 			const n = ordinals.get(message) ?? 0;
@@ -248,7 +297,7 @@ export function renderMermaid(feed, onResize) {
 				else visible.delete(entry.target);
 			}
 			void next();
-		}, { root: feed });
+		}, { root: feed, rootMargin: LOOKAHEAD });
 		observer.observe(pre);
 	}
 }
