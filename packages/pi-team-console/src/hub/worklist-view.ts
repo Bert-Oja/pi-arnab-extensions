@@ -9,6 +9,8 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { scrubSecrets } from "./scrub.ts";
+import { buildSeries, dayOf, lastDays } from "./worklist-stats.ts";
+import type { SeriesResult, StatsEvent, StatsTask } from "./worklist-stats.ts";
 
 /** The database that pi-worklist writes; the same location rules as its own `worklistPath`. */
 export function worklistDatabasePath(env: NodeJS.ProcessEnv = process.env): string {
@@ -92,6 +94,18 @@ export interface TaskDetailResult {
 	moreBlockedBy?: true;
 	moreBlocks?: true;
 }
+
+export const STATS_RANGES: readonly (number | "all")[] = [14, 21, 90, "all"];
+export const STATS_DAYS_MAX = 365;
+export interface TaskStatsQuery {
+	/** How many days to chart, ending today, or everything the viewer's tasks cover. */
+	days: number | "all";
+	/** A team agent id: only that agent's tasks. */
+	owner?: string;
+	/** The viewer's IANA time zone, so a day means their day. */
+	timeZone: string;
+}
+export type TaskStatsResult = SeriesResult & { range: number | "all"; today: string };
 
 interface Raw { [key: string]: string | number | bigint | null | Uint8Array }
 
@@ -213,6 +227,47 @@ export class WorklistView {
 			const owners = perOwner.map((row) => ({ id: String(row.assignee), name: names.get(String(row.assignee)) ?? "Team agent", count: Number(row.n) }))
 				.sort((a, b) => a.name.localeCompare(b.name));
 			return { tasks, counts, owners, ...(rows.length > limit ? { next: tasks.at(-1)!.id } : {}) };
+		});
+	}
+
+	/** Open tasks per day by status, for the tasks the viewer may see. See worklist-stats.ts for what the records can say. */
+	stats(query: TaskStatsQuery, viewer: TaskViewer, now = Date.now()): TaskStatsResult {
+		return this.run((db) => {
+			const { keys } = this.visibleOwners(db, viewer);
+			const owner = query.owner !== undefined && TEAM_ID.test(query.owner) ? query.owner : undefined;
+			if (query.owner !== undefined && !owner) return { days: [], range: query.days, today: dayOf(now, query.timeZone) };
+			const shown = new Set(owner ? keys.filter((key) => key === owner) : keys);
+			const imported = new Map<number, StatsTask["imported"]>();
+			for (const row of db.prepare("SELECT task, at, data FROM events WHERE kind = 'imported'").all() as Raw[]) {
+				try {
+					const data = JSON.parse(String(row.data)) as { status?: unknown; legacyUpdatedAt?: unknown };
+					imported.set(Number(row.task), { at: String(row.at), status: String(data.status), ...(typeof data.legacyUpdatedAt === "string" ? { updatedAt: data.legacyUpdatedAt } : {}) });
+				} catch {
+					imported.set(Number(row.task), { at: String(row.at), status: "pending" });
+				}
+			}
+			const prerequisites = new Map<number, number[]>();
+			for (const row of db.prepare("SELECT task, prerequisite FROM dependencies").all() as Raw[]) {
+				const list = prerequisites.get(Number(row.task));
+				if (list) list.push(Number(row.prerequisite));
+				else prerequisites.set(Number(row.task), [Number(row.prerequisite)]);
+			}
+			const tasks: StatsTask[] = (db.prepare("SELECT id, assignee, status, created_at, started_at, closed_at FROM tasks").all() as Raw[]).map((row) => {
+				const id = Number(row.id);
+				return { id, visible: shown.has(String(row.assignee)), status: row.status as StatsTask["status"], createdAt: String(row.created_at),
+					...(typeof row.started_at === "string" ? { startedAt: row.started_at } : {}), ...(typeof row.closed_at === "string" ? { closedAt: row.closed_at } : {}),
+					prerequisites: prerequisites.get(id) ?? [], ...(imported.has(id) ? { imported: imported.get(id)! } : {}) };
+			});
+			const events = db.prepare("SELECT task, at, kind FROM events WHERE kind IN ('completed','cancelled','reopened','in_progress','pending')").all() as unknown as StatsEvent[];
+			const today = dayOf(now, query.timeZone);
+			let count = typeof query.days === "number" ? query.days : STATS_DAYS_MAX;
+			if (query.days === "all") {
+				const firsts = tasks.filter((task) => task.visible).map((task) => Date.parse(task.createdAt)).filter(Number.isFinite);
+				if (firsts.length) count = Math.max(1, Math.min(STATS_DAYS_MAX, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${dayOf(Math.min(...firsts), query.timeZone)}T00:00:00Z`)) / 86_400_000) + 1));
+				else count = 1;
+			}
+			count = Math.max(1, Math.min(STATS_DAYS_MAX, Math.floor(count)));
+			return { ...buildSeries({ tasks, events, days: lastDays(today, count), timeZone: query.timeZone, now }), range: query.days, today };
 		});
 	}
 

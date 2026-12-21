@@ -207,17 +207,38 @@ Team tags, access rules, pins, and mutes are not changed by the editor.
 
 ## Browse all tasks
 
-The **Tasks** page lists every [Worklist](../../pi-worklist/README.md) task, open or closed, whichever agent owns it. It is a page of its own, not a view of the selected agent. Open it from your avatar menu: **Views → Tasks**. The menu keeps it out of the header, so the pinned meters keep their room, and it is where other global pages can join later. Choosing an agent in the sidebar takes you back to that agent's chat.
+The **Tasks** pages show every [Worklist](../../pi-worklist/README.md) task, open or closed, whichever agent owns it. They are separate from the agent you have selected. Open them from your avatar menu: **Views → Tasks**. The menu keeps them out of the header, so the pinned meters keep their room, and it is where other global pages can join later.
 
-- **List**: newest first, 50 at a time (**Load more** for older tasks). Each row has its state, number, subject and assignee. Cancelled tasks are struck through, and an open task waiting on another one reads as **Blocked**.
-- **Find a task**: type a number (`1092`, `#1092` or `T#1092`) to see just that task, whatever else is filtered. Press Enter to open it. Anything else searches subjects and descriptions, ignoring case. The status chips (**All**, **Open**, **Blocked**, **Completed**, **Cancelled**) show counts that follow your search and agent choice, and the agent menu narrows the list to one agent. Neither ever includes tasks you cannot see, and the menu lists only agents whose tasks you can see.
+While you are on a Tasks page, the sidebar holds the Tasks navigation in place of the agent list, and the chat is hidden. **← Agents** returns to the agent you were reading. The sidebar has:
+
+- **Views**: **List** (with the number of tasks you can see) and **Chart**. ↻ reloads the data.
+- **Agent**: a menu that narrows both views to one agent.
+- **Status** (All, Open, Blocked, Completed, Cancelled, each with a count) and **Search**. These apply to the list, so the chart view dims them.
+
+On a phone the same navigation is the drawer behind the ☰ button. Choosing a view or a status closes the drawer.
+
+### List
+
+- Newest first, 50 at a time (**Load more** for older tasks). Each row has its state, number, subject and assignee. Cancelled tasks are struck through, and an open task waiting on another one reads as **Blocked**.
+- **Find a task**: type a number (`1092`, `#1092` or `T#1092`) to see just that task, whatever else is filtered. Press Enter to open it. Anything else searches subjects and descriptions, ignoring case. Counts follow your search and agent choice.
 - **Read a task**: selecting a row shows its description, result, times, assignee and creator beside the list. On a phone the task replaces the list, with **← Tasks** to return. **Blocked by** and **Blocks** list the prerequisites and the tasks that wait on this one. Each is a link, so you can follow a chain of dependencies. A prerequisite that is still open is marked blocked or pending; a completed one shows ✔.
-- **Addresses**: the page is at `#/tasks`, and one task at `#/tasks/1092`. The search and filters stay in the address, so you can bookmark or share a view, and the browser's Back button steps through the tasks you opened.
-- **Read-only.** To change a task, ask its agent. The page refreshes when you open it, tap ↻, or return to the tab after a while.
 
-**Who sees what.** The same access rules as the rest of the Console apply, with the assignee deciding. You see a task if you may view its assignee. Other tasks are left out of the list, the counts and search, and a link to one shows only its number. Opening one directly says it does not exist or is not available to you. A task whose agent is no longer in the team registry shows only if no team rule of yours could have hidden it, or you hold an explicit rule for that agent. Descriptions and results are shown with the same best-effort secret scrubbing as tool details. Long text is shortened.
+### Chart
 
-**Requirements.** The hub reads the Worklist database directly and read-only, on its own host, so it must run as the account that runs the agents. It uses `PI_WORKLIST_DIR` or `~/.pi/agent/pi-worklist/worklist.db`, the same place Worklist writes. If there is no database, or one from an incompatible version, the page says so and nothing else changes. Tasks kept by [`@tintinweb/pi-tasks`](https://www.npmjs.com/package/@tintinweb/pi-tasks) session files do not appear here.
+One chart of **open tasks by status** at the end of each day, stacked as **In progress**, **Pending** and **Blocked**, for the last 14, 21 or 90 days or for everything. Move across it, tap it, or use the arrow keys to read a day; the numbers above the chart show that day. **Show the numbers** lists every day as a table. The chart uses your browser's time zone for what counts as a day.
+
+The records limit what it can say:
+
+- Tasks imported from the old tracker have no history before the import, so days before it show their open tasks as **Status not recorded** (hatched) without a split, and a dashed line marks where recorded history starts.
+- **Blocked** is worked out from each task's links as they are today. A link added or removed later is not replayed.
+- A task that was reopened counts as open again from the reopening.
+
+### Addresses and access
+
+- The list is at `#/tasks`, one task at `#/tasks/1092` and the chart at `#/tasks/chart`. Search, status and agent stay in the address (and the chart's period as `days=90`), so you can bookmark or share a view, and the browser's Back button steps through the tasks you opened. Switching between List and Chart keeps your selection.
+- **Read-only.** To change a task, ask its agent. The pages refresh when you open them, tap ↻, or return to the tab after a while.
+- **Who sees what.** The same access rules as the rest of the Console apply, with the assignee deciding. You see a task if you may view its assignee. Other tasks are left out of the list, the counts, the search and the chart's totals, and a link to one shows only its number. Opening one directly says it does not exist or is not available to you. A task whose agent is no longer in the team registry shows only if no team rule of yours could have hidden it, or you hold an explicit rule for that agent. Descriptions and results are shown with the same best-effort secret scrubbing as tool details, and long text is shortened.
+- **Requirements.** The hub reads the Worklist database directly and read-only, on its own host, so it must run as the account that runs the agents. It uses `PI_WORKLIST_DIR` or `~/.pi/agent/pi-worklist/worklist.db`, the same place Worklist writes. If there is no database, or one from an incompatible version, the pages say so and nothing else changes. Tasks kept by [`@tintinweb/pi-tasks`](https://www.npmjs.com/package/@tintinweb/pi-tasks) session files do not appear here.
 
 ## Sending a chat message
 

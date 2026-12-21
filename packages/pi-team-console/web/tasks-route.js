@@ -1,11 +1,13 @@
 // The Tasks page's address and wording. Pure, so it is unit tested without a browser.
-// #/tasks            the list      #/tasks/1092   one task beside the list
-// A query keeps the list's filters in the address: #/tasks/1092?status=open&q=review&owner=<agent id>
+// #/tasks            the list      #/tasks/1092   one task beside the list      #/tasks/chart   open tasks by status over time
+// A query keeps the filters in the address: #/tasks/1092?status=open&q=review&owner=<agent id>, and #/tasks/chart?days=90
 
 export const STATUSES = ["all", "open", "blocked", "completed", "cancelled"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TASK_ID = /^[1-9][0-9]{0,15}$/;
 export const SEARCH_MAX = 100;
+export const RANGES = ["14", "21", "90", "all"];
+export const DEFAULT_RANGE = "21";
 
 export const STATUS_LABELS = { pending: "Pending", in_progress: "In progress", completed: "Completed", cancelled: "Cancelled", blocked: "Blocked" };
 export const STATUS_GLYPHS = { pending: "◻", in_progress: "◼", completed: "✔", cancelled: "✕", blocked: "◻" };
@@ -28,6 +30,10 @@ export function parseRoute(hash) {
 			owner: UUID.test(owner) ? owner : "",
 		},
 	};
+	if (rawId === "chart") {
+		const days = params.get("days");
+		return { ...route, view: "chart", range: RANGES.includes(days) ? days : DEFAULT_RANGE };
+	}
 	if (rawId !== undefined && rawId !== "") {
 		route.id = TASK_ID.test(rawId) && Number.isSafeInteger(Number(rawId)) ? Number(rawId) : null;
 	}
@@ -42,6 +48,23 @@ export function routeHash(id, filters = emptyFilters()) {
 	if (filters.owner) params.set("owner", filters.owner);
 	const query = params.toString();
 	return `#/tasks${id ? `/${id}` : ""}${query ? `?${query}` : ""}`;
+}
+
+/** The address of the chart. It keeps the list's filters, so switching back finds them as they were. */
+export function chartHash(filters = emptyFilters(), range = DEFAULT_RANGE) {
+	const base = routeHash(null, filters);
+	const params = new URLSearchParams(base.includes("?") ? base.slice(base.indexOf("?") + 1) : "");
+	if (range !== DEFAULT_RANGE && RANGES.includes(range)) params.set("days", range);
+	const query = params.toString();
+	return `#/tasks/chart${query ? `?${query}` : ""}`;
+}
+
+/** What the chart asks the hub for. The viewer's own time zone makes a day mean their day. */
+export function statsParams(filters, range, timeZone) {
+	const params = new URLSearchParams({ days: RANGES.includes(range) ? range : DEFAULT_RANGE });
+	if (timeZone) params.set("tz", timeZone);
+	if (filters.owner) params.set("owner", filters.owner);
+	return params;
 }
 
 /** What the page asks the hub for. */
@@ -63,6 +86,9 @@ export function chipText(status, counts) {
 	const n = counts?.[status];
 	return `${CHIP_LABELS[status]}${Number.isInteger(n) ? ` · ${n}` : ""}`;
 }
+
+export const chipLabel = (status) => CHIP_LABELS[status];
+export const chipCount = (status, counts) => (Number.isInteger(counts?.[status]) ? counts[status] : null);
 
 /** "3 of 41 tasks", or what the list is empty of. */
 export function summaryText(shown, counts, filters) {

@@ -74,6 +74,22 @@
     <div class="filters" id="statuschips"></div>
     <div id="agentlist"></div>
     <div class="all-toggle" id="count"></div>
+    <nav class="tasks-nav" id="tasks-nav" aria-label="Tasks">
+      <h2 class="tn-title" id="tp-title" tabindex="-1">Tasks</h2>
+      <button type="button" class="tn-back" id="tp-close"><span aria-hidden="true">←</span> Agents</button>
+      <div class="tn-head"><h3 class="tn-h">Views</h3><button type="button" class="tn-refresh" id="tp-refresh" aria-label="Refresh tasks" title="Refresh">↻</button></div>
+      <a class="tn-view" id="tn-list" href="#/tasks"><span aria-hidden="true">☰</span> List <span class="tn-n" id="tp-total"></span></a>
+      <a class="tn-view" id="tn-chart" href="#/tasks/chart"><span aria-hidden="true">▤</span> Chart</a>
+      <label class="tn-h" for="tp-owner">Agent</label>
+      <select id="tp-owner" aria-label="Assigned to"><option value="">All agents</option></select>
+      <div class="tn-listtools" id="tn-listtools">
+        <h3 class="tn-h" id="tn-status-label">Status</h3>
+        <div class="tn-stats" id="tp-chips" role="group" aria-labelledby="tn-status-label"></div>
+        <label class="tn-h" for="tp-search">Search</label>
+        <input type="search" id="tp-search" placeholder="Number or text" aria-label="Search tasks by number or text" autocomplete="off" spellcheck="false" enterkeyhint="search" maxlength="100">
+      </div>
+      <p class="tn-hint" id="tn-hint" hidden>Status and search apply to the list.</p>
+    </nav>
   </aside>
 
   <!-- The agent's name and status line sit above both the chat and its board, because the board is the agent's too. -->
@@ -178,24 +194,27 @@
 
   <!-- Every Worklist task, whoever owns it: a page of its own, not a view of the selected agent. -->
   <section class="tasks-page" id="tasks-page" aria-labelledby="tp-title" hidden>
-    <div class="tp-head">
-      <button type="button" class="tp-icon" id="tp-close" aria-label="Close tasks">←</button>
-      <h2 id="tp-title" tabindex="-1">Tasks</h2>
-      <span class="tp-total" id="tp-total" role="status"></span>
-      <button type="button" class="tp-icon" id="tp-refresh" aria-label="Refresh tasks" title="Refresh">↻</button>
-    </div>
-    <div class="tp-body">
+    <div class="tp-body" id="tp-listview">
       <div class="tp-listpane">
-        <div class="tp-tools">
-          <input type="search" id="tp-search" placeholder="Number or text" aria-label="Search tasks by number or text" autocomplete="off" spellcheck="false" enterkeyhint="search" maxlength="100">
-          <select id="tp-owner" aria-label="Assigned to"><option value="">All agents</option></select>
-        </div>
-        <div class="tp-chips" id="tp-chips" role="group" aria-label="Status"></div>
         <ul class="tp-list" id="tp-list" aria-label="Tasks"></ul>
         <p class="tp-note" id="tp-note" role="status"></p>
         <button type="button" class="tp-more" id="tp-more" hidden>Load more</button>
       </div>
       <article class="tp-detail" id="tp-detail" aria-label="Task details"></article>
+    </div>
+    <div class="tp-chartview" id="tp-chartview" hidden>
+      <div class="tc-card">
+        <div class="tc-head">
+          <h3 id="tc-title">Open tasks by status</h3>
+          <div class="tc-range" id="tc-range" role="group" aria-label="Period"></div>
+        </div>
+        <p class="tc-sub" id="tc-sub">At the end of each day. Tap or move across the chart to read a day.</p>
+        <p class="tc-readout" id="tc-readout" role="status"></p>
+        <div class="tc-legend" id="tc-legend"></div>
+        <div class="tc-plot" id="tc-plot" aria-busy="true"></div>
+        <p class="tc-note" id="tc-note"></p>
+        <details class="tc-data"><summary>Show the numbers</summary><div id="tc-table"></div></details>
+      </div>
     </div>
   </section>
 

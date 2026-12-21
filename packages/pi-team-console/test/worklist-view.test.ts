@@ -212,3 +212,52 @@ test("a database from another version is refused instead of misread", async () =
 		await fx.cleanup();
 	}
 });
+
+const stats = (fx: Fixture, cookie: string, query = "") => fetch(`${fx.base}/api/worklist/stats${query}`, { headers: { Cookie: cookie } });
+const on = (body: { days: Array<{ d: string; in_progress: number; pending: number; blocked: number; unknown: number }> }, day: string) => {
+	const point = body.days.find((entry) => entry.d === day)!;
+	return [point.in_progress, point.pending, point.blocked, point.unknown];
+};
+
+test("the chart counts open tasks per day by status, for exactly the tasks the viewer may see", async () => {
+	const { fx, worklistPath, arnab, johnny } = await setup(JOHNNY_LIMITED);
+	const before = digest(worklistPath);
+	try {
+		const response = await stats(fx, arnab, "?days=all&tz=UTC");
+		assert.equal(response.status, 200);
+		assert.equal(response.headers.get("cache-control"), "no-store");
+		const all = await response.json();
+		assert.equal(all.days[0].d, "2026-12-10", "everything the viewer's tasks cover");
+		assert.equal(all.days.at(-1).d, all.today);
+		assert.deepEqual(on(all, "2026-12-10"), [0, 0, 0, 0], "task 1 closed on the day it opened");
+		// By the end of the 16th: 2 (released by the completed task 1), 4 and 7 are pending; 3 waits on 4 and 6 on 3.
+		assert.deepEqual(on(all, "2026-12-16"), [0, 3, 2, 0]);
+		assert.equal(all.recordedFrom, undefined);
+		assert.deepEqual(on(await (await stats(fx, arnab, `?days=all&tz=UTC&owner=${OPS}`)).json(), "2026-12-16"), [0, 2, 0, 0], "one agent's tasks");
+		const limited = await (await stats(fx, johnny, "?days=all&tz=UTC")).json();
+		assert.deepEqual(on(limited, "2026-12-16"), [0, 3, 0, 0], "his totals leave out the lead's and the retired agent's tasks");
+		assert.equal(limited.days[0].d, "2026-12-11", "and so does the first day: his earliest visible task");
+		const hidden = await (await stats(fx, johnny, `?days=all&tz=UTC&owner=${LEAD}`)).json();
+		assert.ok(hidden.days.every((point: { in_progress: number; pending: number; blocked: number; unknown: number }) => !point.in_progress && !point.pending && !point.blocked && !point.unknown), "a hidden agent's chart is empty");
+		assert.doesNotMatch(JSON.stringify(limited), /Fixture Lead|Alpha|Ship the build|Retired Bot|"id"/);
+		const week = await (await stats(fx, arnab, "?days=14&tz=Asia/Kolkata")).json();
+		assert.equal(week.days.length, 14);
+		assert.equal(week.range, 14);
+		assert.equal(digest(worklistPath), before, "charting never writes");
+	} finally {
+		await fx.cleanup();
+	}
+});
+
+test("the chart refuses what it cannot answer, and needs a signed-in viewer", async () => {
+	const { fx, arnab } = await setup();
+	try {
+		assert.equal((await stats(fx, "", "?days=21")).status, 401);
+		for (const bad of ["?days=7", "?days=abc", "?days=-1", "?days=21&tz=Nowhere/Land", `?days=21&tz=${"x".repeat(80)}`]) assert.equal((await stats(fx, arnab, bad)).status, 400, bad);
+		assert.deepEqual((await (await stats(fx, arnab, "?days=21&owner=not-an-id")).json()).days, [], "an invalid agent matches nothing");
+		const defaults = await (await stats(fx, arnab, "")).json();
+		assert.equal(defaults.days.length, 21, "three weeks in UTC unless asked otherwise");
+	} finally {
+		await fx.cleanup();
+	}
+});

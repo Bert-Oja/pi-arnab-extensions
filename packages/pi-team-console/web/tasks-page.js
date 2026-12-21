@@ -1,11 +1,17 @@
 // The Tasks page: every Worklist task, whatever its status, whoever owns it. It is a page of its own at #/tasks, not a
-// view of the selected agent. Elements are built with textContent, so nothing a task says can inject markup.
+// view of the selected agent. While it shows, the sidebar holds the Tasks navigation instead of the agent list.
+// It has two views: the list (#/tasks, #/tasks/ID) and a chart of open tasks by status (#/tasks/chart).
+// Elements are built with textContent, so nothing a task says can inject markup.
 import { appUrl } from "./paths.js";
-import { STATUS_GLYPHS, STATUS_LABELS, STATUSES, chipText, emptyFilters, idText, listParams, parseRoute, routeHash, stateOf, summaryText } from "./tasks-route.js";
+import { LAYERS, dataTable, drawChart, totalOf } from "./tasks-chart.js";
+import { DEFAULT_RANGE, RANGES, STATUS_GLYPHS, STATUS_LABELS, STATUSES, chartHash, chipCount, chipLabel, emptyFilters, idText, listParams, parseRoute, routeHash, statsParams, stateOf, summaryText } from "./tasks-route.js";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const SEARCH_DELAY_MS = 250;
 const REFRESH_AFTER_HIDDEN_MS = 10_000;
+const RANGE_LABELS = { 14: "14 d", 21: "21 d", 90: "90 d", all: "All" };
+const dayFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const dayName = (day) => dayFormat.format(new Date(`${day}T12:00:00`));
 
 function h(tag, props = {}, ...children) {
 	const el = document.createElement(tag);
@@ -26,7 +32,17 @@ function when(value) {
 export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 	const $ = (id) => document.getElementById(id);
 	const root = $("tasks-page");
-	const refs = { list: $("tp-list"), chips: $("tp-chips"), search: $("tp-search"), owner: $("tp-owner"), note: $("tp-note"), more: $("tp-more"), detail: $("tp-detail"), title: $("tp-title") };
+	const refs = {
+		list: $("tp-list"), chips: $("tp-chips"), search: $("tp-search"), owner: $("tp-owner"), note: $("tp-note"), more: $("tp-more"), detail: $("tp-detail"), title: $("tp-title"),
+		listView: $("tp-listview"), chartView: $("tp-chartview"), navList: $("tn-list"), navChart: $("tn-chart"), listTools: $("tn-listtools"), hint: $("tn-hint"),
+		range: $("tc-range"), readout: $("tc-readout"), legend: $("tc-legend"), plot: $("tc-plot"), chartNote: $("tc-note"), table: $("tc-table"), burger: $("burger"),
+	};
+	const burgerOriginal = { label: refs.burger?.getAttribute("aria-label"), title: refs.burger?.getAttribute("title"), text: refs.burger?.querySelector(".lbl")?.textContent };
+	const timeZone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return ""; } })();
+	let view = "list";
+	let range = DEFAULT_RANGE;
+	let stats = { data: null, error: "", loading: false, key: "" };
+	let statsCall, pickedDay = -1, resizeObserver, redrawFrame = 0;
 	let filters = emptyFilters();
 	let selected;
 	let missing = false;
@@ -38,6 +54,7 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 	let listCall, detailCall, searchTimer, hiddenAt = 0;
 
 	const hashFor = (id) => routeHash(id, filters);
+	const currentHash = () => (view === "chart" ? chartHash(filters, range) : hashFor(selected));
 	const filterKey = () => JSON.stringify(filters);
 
 	function fail(response) {
@@ -90,7 +107,11 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 	}
 
 	function renderChips() {
-		const buttons = STATUSES.map((status) => h("button", { type: "button", class: "tp-chip", "data-status": status, "aria-pressed": filters.status === status, text: chipText(status, list.counts) }));
+		const buttons = STATUSES.map((status) => {
+			const count = chipCount(status, list.counts);
+			return h("button", { type: "button", class: "tn-stat", "data-status": status, "aria-pressed": String(filters.status === status) },
+				h("span", { text: chipLabel(status) }), count === null ? null : h("span", { class: "tn-n", text: String(count) }));
+		});
 		refs.chips.replaceChildren(...buttons);
 	}
 
@@ -114,7 +135,7 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 		refs.more.hidden = !list.next || Boolean(list.error);
 		refs.more.disabled = list.loading;
 		refs.more.textContent = list.loading ? "Loading…" : "Load more";
-		$("tp-total").textContent = list.counts ? `${list.counts.all} ${list.counts.all === 1 ? "task" : "tasks"}` : "";
+		$("tp-total").textContent = list.counts ? String(list.counts.all) : "";
 	}
 
 	function markSelected() {
@@ -198,7 +219,100 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 		refs.detail.scrollTop = 0;
 	}
 
+	// ─── the chart ─────────────────────────────────────────────────────────
+
+	const statsKey = () => `${range}|${filters.owner}`;
+
+	async function loadStats() {
+		statsCall?.abort();
+		const call = (statsCall = new AbortController());
+		const key = statsKey();
+		stats = { ...stats, loading: true, error: "", key };
+		renderChart();
+		try {
+			const result = await fetchJson("api/worklist/stats", statsParams(filters, range, timeZone), call.signal);
+			if (call.signal.aborted) return;
+			if (!result.ok) throw new Error(result.message);
+			stats = { data: result.body, error: "", loading: false, key };
+			pickedDay = -1;
+		} catch (error) {
+			if (call.signal.aborted) return;
+			stats = { ...stats, loading: false, error: error instanceof Error && error.message ? error.message : "The chart is unavailable right now." };
+		}
+		renderChart();
+	}
+
+	function renderReadout() {
+		const days = stats.data?.days ?? [];
+		if (!days.length) { refs.readout.textContent = ""; refs.legend.replaceChildren(); return; }
+		const index = pickedDay >= 0 && pickedDay < days.length ? pickedDay : days.length - 1;
+		const point = days[index];
+		refs.readout.textContent = `${index === days.length - 1 ? "Now" : dayName(point.d)} · ${totalOf(point)} open`;
+		const used = LAYERS.filter((layer) => days.some((day) => day[layer.key] > 0));
+		refs.legend.replaceChildren(...used.map((layer) => {
+			const swatch = h("i");
+			swatch.style.background = layer.key === "unknown" ? "repeating-linear-gradient(45deg,#2a3140 0 3px,#4a5468 3px 5px)" : layer.colour;
+			return h("span", {}, swatch, layer.label, point[layer.key] ? h("b", { text: String(point[layer.key]) }) : null);
+		}));
+	}
+
+	function drawPlot() {
+		const days = stats.data?.days ?? [];
+		if (!days.length || refs.chartView.hidden) { refs.plot.replaceChildren(); return; }
+		drawChart(refs.plot, stats.data, {
+			selected: pickedDay >= 0 && pickedDay < days.length ? pickedDay : days.length - 1,
+			onSelect: (index) => { pickedDay = index; renderReadout(); },
+		});
+	}
+
+	function renderChart() {
+		const buttons = RANGES.map((value) => h("button", { type: "button", "data-range": value, "aria-pressed": String(range === value), text: RANGE_LABELS[value] }));
+		refs.range.replaceChildren(...buttons);
+		refs.plot.setAttribute("aria-busy", String(stats.loading));
+		const data = stats.data;
+		refs.chartNote.classList.toggle("error", Boolean(stats.error));
+		if (stats.error) refs.chartNote.textContent = stats.error;
+		else if (stats.loading && !data) refs.chartNote.textContent = "Loading chart…";
+		else if (data && !data.days.length) refs.chartNote.textContent = "There are no tasks to chart.";
+		else if (data) {
+			const parts = [];
+			if (data.recordedFrom) parts.push(`Before ${dayName(data.recordedFrom)} the old tracker did not record when work started, so those days show open tasks without a status split.`);
+			parts.push("Blocked is worked out from the tasks' current links.");
+			refs.chartNote.textContent = parts.join(" ");
+		} else refs.chartNote.textContent = "";
+		renderReadout();
+		drawPlot();
+		refs.table.replaceChildren(...(data?.days.length ? [dataTable(data)] : []));
+	}
+
+	function scheduleRedraw() {
+		if (redrawFrame) return;
+		redrawFrame = requestAnimationFrame(() => { redrawFrame = 0; drawPlot(); });
+	}
+
 	// ─── address and visibility ────────────────────────────────────────────
+
+	const closeDrawer = () => document.body.classList.remove("show-agents");
+
+	function setBurger(on) {
+		if (!refs.burger) return;
+		refs.burger.setAttribute("aria-label", on ? "Tasks menu" : burgerOriginal.label ?? "Agents");
+		refs.burger.setAttribute("title", on ? "Tasks menu" : burgerOriginal.title ?? "Agents");
+		const label = refs.burger.querySelector(".lbl");
+		if (label && burgerOriginal.text !== undefined) label.textContent = on ? " Tasks" : burgerOriginal.text;
+	}
+
+	function showView() {
+		const chart = view === "chart";
+		refs.listView.hidden = chart;
+		refs.chartView.hidden = !chart;
+		refs.listTools.inert = chart;
+		refs.hint.hidden = !chart;
+		refs.navList.href = routeHash(null, filters);
+		refs.navChart.href = chartHash(filters, range);
+		if (chart) { refs.navChart.setAttribute("aria-current", "page"); refs.navList.removeAttribute("aria-current"); }
+		else { refs.navList.setAttribute("aria-current", "page"); refs.navChart.removeAttribute("aria-current"); }
+	}
 
 	function sync() {
 		// Signed out, the whole app is hidden; an address typed then must not start requests.
@@ -209,17 +323,30 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 		shown = true;
 		document.body.classList.add("show-tasks");
 		root.hidden = false;
-		if (first) onShow();
+		if (first) { setBurger(true); onShow(); }
 		filters = route.filters;
-		selected = route.id ?? undefined;
-		missing = route.id === null;
-		root.classList.toggle("has-task", route.id !== undefined);
+		view = route.view === "chart" ? "chart" : "list";
+		if (route.range) range = route.range;
+		selected = view === "list" ? route.id ?? undefined : undefined;
+		missing = view === "list" && route.id === null;
+		root.classList.toggle("has-task", view === "list" && route.id !== undefined);
 		if (refs.search.value !== filters.q && document.activeElement !== refs.search) refs.search.value = filters.q;
+		showView();
 		if ((listKey !== filterKey() || !list.loaded) && !(list.loading && loadingKey === filterKey())) void loadList();
 		else renderList();
 		markSelected();
-		if (selected !== undefined && !missing) void loadDetail(selected);
-		else { detailCall?.abort(); renderDetail(); }
+		if (view === "chart") {
+			detailCall?.abort();
+			if (stats.key !== statsKey() || !stats.data) { if (!(stats.loading && stats.key === statsKey())) void loadStats(); else renderChart(); }
+			else renderChart();
+			resizeObserver ??= new ResizeObserver(scheduleRedraw);
+			resizeObserver.observe(refs.plot);
+		} else {
+			statsCall?.abort();
+			resizeObserver?.disconnect();
+			if (selected !== undefined && !missing) void loadDetail(selected);
+			else { detailCall?.abort(); renderDetail(); }
+		}
 		if (first) refs.title.focus({ preventScroll: true });
 	}
 
@@ -228,14 +355,18 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 		shown = false;
 		listCall?.abort();
 		detailCall?.abort();
+		statsCall?.abort();
+		resizeObserver?.disconnect();
 		clearTimeout(searchTimer);
 		document.body.classList.remove("show-tasks");
+		setBurger(false);
 		root.hidden = true;
 		onHide();
 	}
 
 	function close() {
 		history.replaceState(null, "", location.pathname + location.search);
+		closeDrawer();
 		hide();
 	}
 
@@ -245,11 +376,19 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 		list = { tasks: [], next: 0, counts: null, owners: [], error: "", loading: false, loaded: false };
 		listKey = "";
 		detail = { id: 0, data: null, error: "", loading: false };
+		stats = { data: null, error: "", loading: false, key: "" };
 		filters = emptyFilters();
+		range = DEFAULT_RANGE;
+		view = "list";
 		selected = undefined;
+		pickedDay = -1;
 		refs.search.value = "";
 		refs.list.replaceChildren();
 		refs.detail.replaceChildren();
+		refs.plot.replaceChildren();
+		refs.legend.replaceChildren();
+		refs.table.replaceChildren();
+		refs.readout.textContent = "";
 	}
 
 	function open() {
@@ -258,16 +397,28 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 
 	/** Filters change the address in place, so Back still leaves the page and does not step through every keystroke. */
 	function changeFilters(change) {
+		const ownerChanged = change.owner !== undefined && change.owner !== filters.owner;
 		filters = { ...filters, ...change };
-		history.replaceState(null, "", hashFor(selected));
+		history.replaceState(null, "", currentHash());
+		showView();
 		void loadList();
+		if (view === "chart" && ownerChanged) void loadStats();
 		markSelected();
+	}
+
+	function changeRange(next) {
+		if (!RANGES.includes(next) || next === range) return;
+		range = next;
+		history.replaceState(null, "", currentHash());
+		showView();
+		void loadStats();
 	}
 
 	function refresh() {
 		if (!shown) return;
 		void loadList();
-		if (selected !== undefined && !missing) void loadDetail(selected);
+		if (view === "chart") void loadStats();
+		else if (selected !== undefined && !missing) void loadDetail(selected);
 	}
 
 	function init() {
@@ -278,11 +429,19 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 		});
 		$("tp-close").addEventListener("click", close);
 		$("tp-refresh").addEventListener("click", refresh);
+		// On a phone the sidebar is a drawer: choosing a view or a status shows the result, so the drawer gets out of the way.
+		for (const link of [refs.navList, refs.navChart]) link.addEventListener("click", closeDrawer);
+		refs.range.addEventListener("click", (event) => {
+			const button = event.target.closest("[data-range]");
+			if (button) changeRange(button.dataset.range);
+		});
 		refs.chips.addEventListener("click", (event) => {
 			const button = event.target.closest("[data-status]");
-			if (button) changeFilters({ status: button.dataset.status });
+			if (!button) return;
+			changeFilters({ status: button.dataset.status });
+			closeDrawer();
 		});
-		refs.owner.addEventListener("change", () => changeFilters({ owner: refs.owner.value }));
+		refs.owner.addEventListener("change", () => { changeFilters({ owner: refs.owner.value }); closeDrawer(); });
 		refs.search.addEventListener("input", () => {
 			clearTimeout(searchTimer);
 			searchTimer = setTimeout(() => changeFilters({ q: refs.search.value.trim() }), SEARCH_DELAY_MS);
@@ -296,6 +455,7 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 				clearTimeout(searchTimer);
 				const q = refs.search.value.trim();
 				event.preventDefault();
+				closeDrawer();
 				// A task number opens that task once the list has narrowed to it.
 				if (q !== filters.q) changeFilters({ q });
 				const wanted = /^(?:t\s*)?#?\s*([1-9][0-9]*)$/i.exec(q);
@@ -303,10 +463,6 @@ export function createTasksPage({ onShow = () => {}, onHide = () => {} } = {}) {
 			}
 		});
 		refs.more.addEventListener("click", () => void loadList(true));
-		// Choosing an agent in the sidebar leaves the page for that agent's chat.
-		document.getElementById("sidebar")?.addEventListener("click", (event) => {
-			if (shown && event.target.closest(".agent[data-key]") && !event.target.closest("button")) close();
-		}, true);
 		sync();
 	}
 

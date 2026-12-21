@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 // @ts-expect-error The browser modules are plain JavaScript without type declarations.
-import { chipText, emptyFilters, listParams, parseRoute, routeHash, stateOf, summaryText } from "../web/tasks-route.js";
+import { chartHash, chipCount, chipLabel, chipText, emptyFilters, listParams, parseRoute, routeHash, statsParams, stateOf, summaryText } from "../web/tasks-route.js";
 
 const OWNER = "00000000-0000-4000-8000-000000000001";
 
@@ -55,4 +55,40 @@ test("the counts and the summary line say what is shown", () => {
 	assert.equal(summaryText(1, { ...counts, all: 1 }, emptyFilters()), "1 task");
 	assert.equal(summaryText(0, counts, { ...emptyFilters(), q: "x" }), "No tasks match.");
 	assert.equal(summaryText(0, { all: 0 }, emptyFilters()), "No tasks yet.");
+});
+
+test("the chart has an address of its own, with a period and the list's filters", () => {
+	assert.deepEqual(parseRoute("#/tasks/chart"), { filters: emptyFilters(), view: "chart", range: "21" });
+	assert.deepEqual(parseRoute("#/tasks/chart?days=90"), { filters: emptyFilters(), view: "chart", range: "90" });
+	assert.equal(parseRoute("#/tasks/chart?days=all")?.range, "all");
+	for (const bad of ["7", "0", "abc", "-1", "21;drop"]) assert.equal(parseRoute(`#/tasks/chart?days=${bad}`)?.range, "21", bad);
+	assert.deepEqual(parseRoute(`#/tasks/chart?days=14&status=open&q=plan&owner=${OWNER}`), { filters: { status: "open", q: "plan", owner: OWNER }, view: "chart", range: "14" });
+	assert.equal(parseRoute("#/tasks/chart")?.id, undefined, "the chart is not a task number");
+	assert.equal(parseRoute("#/tasks/chartx")?.id, null, "anything else that is not a number is flagged");
+});
+
+test("the chart's address round-trips and keeps what the list had selected", () => {
+	assert.equal(chartHash(), "#/tasks/chart");
+	assert.equal(chartHash(emptyFilters(), "21"), "#/tasks/chart", "the default period is not written");
+	assert.equal(chartHash(emptyFilters(), "90"), "#/tasks/chart?days=90");
+	assert.equal(chartHash(emptyFilters(), "bogus"), "#/tasks/chart");
+	const filters = { status: "open", q: "50% done", owner: OWNER };
+	const route = parseRoute(chartHash(filters, "14"));
+	assert.deepEqual(route?.filters, filters);
+	assert.equal(route?.range, "14");
+	assert.equal(routeHash(null, route?.filters), routeHash(null, filters), "switching back to the list finds the same selection");
+});
+
+test("the chart asks only for a period, a time zone and, optionally, one agent", () => {
+	assert.equal(statsParams(emptyFilters(), "21", "Asia/Kolkata").toString(), "days=21&tz=Asia%2FKolkata");
+	assert.equal(statsParams({ ...emptyFilters(), owner: OWNER, status: "open", q: "x" }, "all", "").toString(), `days=all&owner=${OWNER}`, "status and search never reach it");
+	assert.equal(statsParams(emptyFilters(), "7", "UTC").get("days"), "21");
+});
+
+test("a status shows as a label and a count, with no count until one is known", () => {
+	assert.equal(chipLabel("in_progress"), undefined);
+	assert.equal(chipLabel("blocked"), "Blocked");
+	assert.equal(chipCount("open", { open: 6 }), 6);
+	assert.equal(chipCount("open", null), null);
+	assert.equal(chipCount("open", {}), null);
 });

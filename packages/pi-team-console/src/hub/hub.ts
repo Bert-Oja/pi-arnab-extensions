@@ -53,7 +53,8 @@ import { renderIndex, renderManifest } from "./branding.ts";
 import { browserTarget } from "./mount.ts";
 import { GOOGLE_FLOW_SECONDS, GoogleBindings, GoogleOAuth } from "./google-oauth.ts";
 import { scrubSecrets } from "./scrub.ts";
-import { LIST_LIMIT_MAX, TASK_FILTERS, WorklistUnavailable, WorklistView, parseSearch, worklistDatabasePath } from "./worklist-view.ts";
+import { LIST_LIMIT_MAX, STATS_RANGES, TASK_FILTERS, WorklistUnavailable, WorklistView, parseSearch, worklistDatabasePath } from "./worklist-view.ts";
+import { timeZoneOk } from "./worklist-stats.ts";
 import type { TaskFilter, TaskViewer } from "./worklist-view.ts";
 import { PushInputError, PushService } from "./push.ts";
 import type { PushCategory } from "./push.ts";
@@ -893,7 +894,7 @@ export class Hub {
 			const detail = isValidAgentKey(key) && id !== null ? this.taskDetails(user.id, key, id) : undefined;
 			return detail ? this.json(res, 200, detail) : this.json(res, 404, { error: "Not found" });
 		}
-		if ((path === "/api/worklist/tasks" || path.startsWith("/api/worklist/tasks/")) && req.method === "GET") {
+		if ((path === "/api/worklist/tasks" || path === "/api/worklist/stats" || path.startsWith("/api/worklist/tasks/")) && req.method === "GET") {
 			const user = this.authenticate(req);
 			if (!user) return this.json(res, 401, { error: "Not signed in" });
 			return this.worklistApi(user.id, path, new URL(req.url!, "http://hub").searchParams, res);
@@ -1271,6 +1272,15 @@ export class Hub {
 				const owner = params.get("owner")?.toLowerCase();
 				const list = this.worklistView.list({ status: status as TaskFilter, ...search, ...(owner ? { owner } : {}), ...(before ? { before: Number(before) } : {}), limit }, viewer);
 				return this.json(res, 200, list);
+			}
+			if (path === "/api/worklist/stats") {
+				const range = params.get("days") ?? "21";
+				const days = range === "all" ? "all" : Number(range);
+				if (!(STATS_RANGES as readonly (number | string)[]).includes(days)) return this.json(res, 400, { error: "Unknown range" });
+				const timeZone = params.get("tz") ?? "UTC";
+				if (!timeZoneOk(timeZone)) return this.json(res, 400, { error: "Unknown time zone" });
+				const owner = params.get("owner")?.toLowerCase();
+				return this.json(res, 200, this.worklistView.stats({ days, timeZone, ...(owner ? { owner } : {}) }, viewer));
 			}
 			const id = path.slice("/api/worklist/tasks/".length);
 			const detail = /^[1-9][0-9]{0,15}$/.test(id) && Number.isSafeInteger(Number(id)) ? this.worklistView.detail(Number(id), viewer) : undefined;
