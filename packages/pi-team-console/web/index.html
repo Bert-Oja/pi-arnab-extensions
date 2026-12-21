@@ -31,12 +31,18 @@
 <div class="app" id="app" hidden>
   <header class="top">
     <button class="burger" id="burger" aria-label="Agents" title="Agents">☰<span class="lbl"> Agents</span></button>
-    <div class="logo">{{logo}}</div>
+    <div class="logo"><span class="brand">{{name}}</span></div>
+    <div class="viewsw" id="viewsw">
+      <button type="button" class="viewsw-btn" id="viewsw-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="viewsw-menu"><span id="viewsw-label">Agents</span><span class="caret" aria-hidden="true">▾</span><span class="viewsw-dot" id="viewsw-dot" hidden></span></button>
+      <div class="viewsw-menu" id="viewsw-menu" role="menu" aria-label="View" hidden>
+        <button type="button" role="menuitemradio" id="viewsw-agents" data-view="agents" aria-checked="true"><span>Agents</span><span class="viewsw-note" id="viewsw-note"></span></button>
+        <button type="button" role="menuitemradio" id="viewsw-tasks" data-view="tasks" aria-checked="false"><span>Tasks</span><span class="viewsw-check" aria-hidden="true">✓</span></button>
+      </div>
+    </div>
     <div class="spacer"><button class="statsbar" id="statsbar" hidden aria-haspopup="true" aria-label="Server status"></button></div>
     <div class="me" id="me">
       <span class="name" id="myname"></span><span class="avatar" id="myavatar"></span>
       <div class="usermenu" id="usermenu" hidden>
-        <div class="menusec" role="group" aria-labelledby="views-label"><div class="phead" id="views-label">Views</div><button type="button" id="tasksbtn">☑ Tasks</button></div>
         <button id="pushbtn" hidden></button>
         <div class="pushprefs" id="pushprefs" hidden>
           <div class="phead">Notify me about</div>

@@ -119,6 +119,10 @@ function groupSection(group, index, selectedGroup) {
 	return `<div class="team-group" data-team-group="${groupId}">${heading}${lead}${peers}</div>`;
 }
 
+let afterRender = () => {};
+/** Called after every sidebar render, so other parts of the page can follow the agent list (the header's view switcher). */
+export function onSidebarRender(fn) { afterRender = fn; }
+
 export function renderSidebar() {
 	const sort = (x, y) => label(x).toLowerCase().localeCompare(label(y).toLowerCase());
 	const selectedSession = (a) => a.ephemeral && a.key === store.selected;
@@ -170,6 +174,7 @@ export function renderSidebar() {
 	$("statuschips").innerHTML =
 		`<span class="fchip${store.filters.needs ? " on" : ""}" data-f="needs">⚑ Needs you · ${needs}</span>` +
 		`<span class="fchip tchip${store.filters.unread ? " on" : ""}" data-f="unread">● Unread · ${unread}</span>`;
+	afterRender(store.agents);
 }
 
 // New selections auto-expand on render. A programmatic re-selection of the current

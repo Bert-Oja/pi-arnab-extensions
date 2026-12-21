@@ -33,8 +33,8 @@ out of the history. The oldest messages are dropped once the total passes 1.25
 times the budget.
 
 - `server.name`: what this console calls itself (default `Pi Team`, 1 to 40 characters).
-  It is the page title, the logo (the last word takes the accent colour), the name of the
-  installed app, and the start of every notification title ("Pi Team · Review needed"), so
+  It is the page title, the name in the header (followed by the view switcher), the sign-in logo
+  (the last word takes the accent colour), the name of the installed app, and the start of every notification title ("Pi Team · Review needed"), so
   with several consoles you can tell them apart. The home-screen label is the name cut to
   12 characters. A `SIGHUP` applies a new name to pages and the manifest; an app that is
   already installed keeps its old home-screen label until you remove it and add it again.

@@ -17,7 +17,7 @@ a { color:var(--accent); }
 header.top { grid-column:1/-1; grid-row:1; display:flex; align-items:center; gap:12px; padding:0 16px; background:var(--panel); border-bottom:1px solid var(--line); position:relative; z-index:5; }
 /* In the header the name gives way first: the server-status chip and the avatar always stay whole. */
 header.top .logo { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.logo { font-weight:700; } .logo span { color:var(--accent); } .logo.big { font-size:26px; text-align:center; margin-bottom:6px; }
+.logo { font-weight:700; } .logo span:not(.brand) { color:var(--accent); } .logo.big { font-size:26px; text-align:center; margin-bottom:6px; }
 .spacer { flex:1 0 auto; display:flex; justify-content:flex-end; }
 /* Server stats: pinned chips in the header's free space, everything else in the panel. */
 .statsbar { display:flex; align-items:center; gap:6px; min-width:0; max-width:100%; overflow:hidden; background:none; border:0; padding:0; color:inherit; }
@@ -694,4 +694,26 @@ body.show-tasks .tasks-nav { display:flex; flex-direction:column; gap:2px; paddi
   .tc-card { padding:12px; }
   .tn-view, .tn-stat, .tn-back, .tn-refresh { min-height:44px; }
   .tasks-nav select, .tasks-nav input { font-size:16px; min-height:44px; }
+}
+
+
+/* Header view switcher: the name, then a menu for the Console's global views. */
+.viewsw { position:relative; flex:none; margin-left:-6px; }
+.viewsw-btn { position:relative; display:flex; align-items:center; gap:5px; background:none; border:1px solid transparent; border-radius:8px; color:var(--accent); font:inherit; font-weight:700; padding:4px 8px; cursor:pointer; }
+.viewsw-btn:hover, .viewsw-btn.open { background:var(--panel2); border-color:var(--line); }
+.viewsw-btn .caret { font-size:11px; }
+.viewsw-dot { position:absolute; top:0; right:-2px; width:11px; height:11px; border-radius:50%; background:var(--flag); border:2px solid var(--panel); }
+.viewsw-dot[data-level="unread"] { background:var(--accent); }
+.viewsw-menu { position:absolute; top:calc(100% + 6px); left:0; min-width:210px; background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:5px; box-shadow:0 10px 30px rgba(0,0,0,.5); z-index:25; }
+.viewsw-menu button { display:flex; align-items:center; gap:8px; width:100%; text-align:left; background:none; border:0; color:var(--text); font:inherit; font-weight:500; padding:8px 10px; border-radius:7px; cursor:pointer; }
+.viewsw-menu button:hover, .viewsw-menu button:focus-visible { background:var(--accent-bg); }
+.viewsw-menu button[aria-checked="true"] { color:var(--accent); background:var(--accent-bg); }
+.viewsw-note, .viewsw-check { margin-left:auto; padding-left:12px; color:var(--muted); font-size:13px; white-space:nowrap; }
+.viewsw-note:not(:empty)::before { content:"● "; }
+.viewsw-note[data-level="needs"] { color:var(--flag); font-weight:600; }
+.viewsw-note[data-level="unread"] { color:var(--accent); }
+@media (max-width:430px) {
+  /* The menu hangs from the header, not from the button, so it stays on a narrow screen. */
+  .viewsw { position:static; }
+  .viewsw-menu { left:10px; min-width:200px; }
 }

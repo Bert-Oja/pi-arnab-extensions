@@ -207,7 +207,7 @@ Team tags, access rules, pins, and mutes are not changed by the editor.
 
 ## Browse all tasks
 
-The **Tasks** pages show every [Worklist](../../pi-worklist/README.md) task, open or closed, whichever agent owns it. They are separate from the agent you have selected. Open them from your avatar menu: **Views → Tasks**. The menu keeps them out of the header, so the pinned meters keep their room, and it is where other global pages can join later.
+The **Tasks** pages show every [Worklist](../../pi-worklist/README.md) task, open or closed, whichever agent owns it. They are separate from the agent you have selected. Switch to them with the view menu in the header, next to the Console's name: **Agents ▾** opens a menu of **Agents** and **Tasks**, and the label names the view you are on. While you are on Tasks, an orange dot on the label (and on **Agents** in the menu) means an agent needs you, and a blue one means an agent you have not muted has unread messages, since the agent list is hidden there.
 
 While you are on a Tasks page, the sidebar holds the Tasks navigation in place of the agent list, and the chat is hidden. **← Agents** returns to the agent you were reading. The sidebar has:
 

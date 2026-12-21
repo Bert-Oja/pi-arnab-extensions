@@ -1,7 +1,8 @@
 // Entry point: login, WebSocket lifecycle, protocol message handling, header and status bar.
 import { store, on, send, setSocket, selectAgent, selectedAgent, agentLabel, toast, setMarks, mergeMarks, noteAuthors } from "./store.js";
 import { esc, dur } from "./render.js";
-import { initSidebar, renderSidebar, revealSidebarSelection } from "./sidebar.js";
+import { initSidebar, onSidebarRender, renderSidebar, revealSidebarSelection } from "./sidebar.js";
+import { createViewSwitcher } from "./view-switcher.js";
 import { catchUp, initFeed, onFeedShown, onAroundWindow, onJumpFailed, onLiveMessage, onNewerPage, renderFeed, resetRead } from "./feed.js";
 import { initBoard, renderBoard, renderTabs, switchView } from "./board.js";
 import { checkComposerSends, composerConnection, composerUser, initComposer, receiveSendResult, renderComposer } from "./composer.js";
@@ -27,13 +28,23 @@ const agentActions = createAgentActions();
 const reloadAgents = createReloadAgents(send, toast, agentActions);
 const layoutEditor = createLayoutEditor(send, toast, agentActions);
 const terminal = createTerminal(send);
+const viewSwitcher = createViewSwitcher({
+	onPick: (view) => {
+		if (view === "tasks") tasksPage.open();
+		else tasksPage.close();
+	},
+});
 const tasksPage = createTasksPage({
 	// The page replaces the chat area. Leave the terminal and the phone's agent drawer behind, and put the chat back as it was.
 	onShow: () => {
 		if (document.body.classList.contains("show-terminal")) switchView("chat");
 		document.body.classList.remove("show-agents");
+		viewSwitcher.setView("tasks");
 	},
-	onHide: () => { if (active) onFeedShown(); },
+	onHide: () => {
+		viewSwitcher.setView("agents");
+		if (active) onFeedShown();
+	},
 	// A name on a task: show that agent, expanded in the sidebar even when it is already the selected one.
 	onAgent: (key) => {
 		if (!store.agents.some((a) => a.key === key)) return;
@@ -537,10 +548,9 @@ function wire() {
 	});
 	$("backdrop").addEventListener("click", () => document.body.classList.remove("show-agents"));
 	tasksPage.init();
-	$("tasksbtn").addEventListener("click", () => {
-		$("usermenu").hidden = true;
-		tasksPage.open();
-	});
+	viewSwitcher.init();
+	onSidebarRender((agents) => viewSwitcher.setAgents(agents));
+	viewSwitcher.setAgents(store.agents);
 	$("me").addEventListener("click", (e) => {
 		if (e.target.closest("#usermenu")) return;
 		$("usermenu").hidden = !$("usermenu").hidden;
