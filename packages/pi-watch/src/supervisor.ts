@@ -526,6 +526,10 @@ export class WatchSupervisor {
 		for (const [stream, readable] of [["stdout", child.stdout], ["stderr", child.stderr]] as const) {
 			if (!readable) continue;
 			const reader = createInterface({ input: readable });
+			let readerClosed = false;
+			reader.once("close", () => {
+				readerClosed = true;
+			});
 			entry.outputDrains.push(new Promise<void>((resolve) => reader.once("close", resolve)));
 			reader.on("line", (line) => {
 				reader.pause();
@@ -534,7 +538,7 @@ export class WatchSupervisor {
 					.then(() => { onLine(line, stream); })
 					.finally(() => {
 						entry.pendingOutput.delete(pending);
-						reader.resume();
+						if (!readerClosed) reader.resume();
 					});
 				entry.pendingOutput.add(pending);
 			});

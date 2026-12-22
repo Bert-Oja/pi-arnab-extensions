@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { PassThrough } from "node:stream";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -115,6 +116,36 @@ test("stream: every non-empty stdout line notifies; match filters; stderr never 
 	await delay(300);
 	assert.equal(events.length, 1);
 	assert.match(events[0]!, /^Watch "lines" fired:\n\nNOTIFY second\n\n— event #1 for this watch · \(first fire\)$/);
+});
+
+test("line readers do not resume after the child stream closes", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pi-watch-close-race-"));
+	const registry = new WatchRegistry(root, join(root, "logs"));
+	const supervisor = new WatchSupervisor(
+		registry,
+		async () => {},
+		{ eventRateFloorMs: 0, graceMs: 30, minEverySeconds: 1 },
+	);
+	t.after(async () => {
+		await supervisor.shutdown();
+		await rm(root, { recursive: true, force: true });
+	});
+	const input = new PassThrough();
+	const lines: string[] = [];
+	const entry = {
+		definition: { id: "exit-race", name: "exit-race", mode: "stream" as const, run: "true", session_id: SESSION },
+		outputDrains: [] as Promise<void>[],
+		lineReaders: [] as unknown[],
+		pendingOutput: new Set<Promise<void>>(),
+	};
+	type AttachLineReaders = (entry: unknown, child: unknown, onLine: (line: string, stream: "stdout" | "stderr") => void) => void;
+	const attach = (supervisor as unknown as { attachLineReaders: AttachLineReaders }).attachLineReaders.bind(supervisor);
+	attach(entry, { stdout: input, stderr: null }, (line, stream) => {
+		if (stream === "stdout") lines.push(line);
+	});
+	input.end("racing\n");
+	await delay(100);
+	assert.deepEqual(lines, ["racing"]);
 });
 
 test("stream: clean exit is silent by default; on_finish notifies once", async (t) => {
