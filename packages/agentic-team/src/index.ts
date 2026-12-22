@@ -8,6 +8,7 @@ import { Type } from "typebox";
 import { sendNativeNotification } from "pi-durable-inbox";
 
 import { TEAM_COMMANDS } from "./commands.ts";
+import { noteCompactions } from "./compaction-note.ts";
 import { agentsInTeams, resolveAudience } from "./audience.ts";
 import { readConsoleAliases, readConsoleTeam } from "./console-alias.ts";
 import { hierarchyFields } from "./hierarchy.ts";
@@ -368,6 +369,15 @@ export default function teamExtension(pi: ExtensionAPI) {
 		selfInstanceId = undefined;
 		setSelfName(undefined);
 	});
+
+	/** Whether this session belongs to a registered, active agent. Subagents have their own copy of this extension and do not. */
+	async function isTeamAgent(ctx: ExtensionContext): Promise<boolean> {
+		if (!selfAgentId || !selfInstanceId) return false;
+		const binding = { agentId: selfAgentId, instanceId: selfInstanceId };
+		return (await resolveIdentities(store, { sessionId: ctx.sessionManager.getSessionId(), agentIds: [] }, binding)).self !== null;
+	}
+
+	noteCompactions(pi, isTeamAgent);
 
 	pi.on("model_select", async (event) => {
 		if (selfAgentId && selfInstanceId) await publishModel(selfAgentId, selfInstanceId, modelReference(event.model));

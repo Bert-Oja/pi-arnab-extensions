@@ -116,6 +116,19 @@ the agent's name alone, and only the instance that set it removes it. A subagent
 that registers itself with `team_register` replaces the name for the whole
 process, which is not how team registration is meant to be used.
 
+## Compaction note
+
+After Pi compacts a registered agent's context, the agent gets one line:
+
+```text
+Compacted 2026-12-22 13:43 UTC (manual, #45 this session, 152k tokens before).
+```
+
+The reason is `manual`, `automatic`, `automatic at the 280k limit` (set with
+[Compact At](../pi-compact-at/README.md)) or `automatic, context overflowed`. The
+note never starts a turn: an idle agent sees it on its next one, and a working
+agent may see it one step later. Other sessions, including subagents, get no note.
+
 ## Agent tools
 
 | Tool | Purpose |
