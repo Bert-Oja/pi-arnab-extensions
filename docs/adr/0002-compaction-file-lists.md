@@ -1,7 +1,7 @@
 # ADR 0002: Leave file lists out of compaction summaries
 
-**Status:** On trial, 2026-12-22. Tested on one agent first, then moved into
-Agentic Team. The trial decides whether it stays. Checked against Pi 1.11.0.
+**Status:** Accepted, 2026-12-22, after a five-compaction trial on one agent. Part
+of Agentic Team. Checked against Pi 1.11.0.
 
 ## Context
 
@@ -206,5 +206,12 @@ enough, remove the folder and mark this ADR superseded.
 ## Trial
 
 Follow the [experiment](../../experiments/compaction-file-lists/README.md): one
-agent, five compactions, with a backup of its session file first. Update this
-ADR with the result.
+agent, five compactions, with a backup of its session file first.
+
+**Result:** the lists stayed out of all five summaries, saving about 13,800 tokens
+each time. No open task or hold was lost in the four compactions where memory was
+checked. The written summary grew from 7,526 to 11,258 tokens; about 600 of those
+3,700 tokens are file paths, so it is mostly not replacing the lists.
+
+The trial covered one agent on one day. Agents that return to many older files are
+still to be checked after their next compactions.
