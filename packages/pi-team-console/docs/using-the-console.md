@@ -26,18 +26,19 @@ running yet. What you can see or do depends on [your account’s access](configu
 ### Find agents
 
 - **Sidebar**: pinned agents first. If the hub has
-  [a team layout](configuration.md#optional-group-agents-in-the-sidebar), the
-  remaining team agents can appear in collapsible groups. A group header counts
-  open reviews (⚑) and highlights (★) for you from its non-lead members, not
+  [a team layout](configuration.md#optional-group-agents-in-the-sidebar), team
+  agents can appear in collapsible groups. Pinning an agent in a group keeps
+  them there, right under the lead, and visible when the group is folded. The
+  lead always shows, so leads have no pin button. A group header counts
+  open reviews (⚑) and highlights (★) for you from the members that fold away, not
   unread conversations. When there are any, the header gets an orange tint for
   a review or a yellow one for a highlight only, with a thin line under it, and
-  the badges stay while the group is open. The lead's own card shows the lead's
-  marks, so they never tint the header. Expand the group to see the badges and
+  the badges stay while the group is open. The lead's and pinned members'
+  own cards show their marks, so they never tint the header. Expand the group to see the badges and
   unread dots on the individual rows. Click a group title to show or hide its other members;
   the lead's card stays visible and opens
-  their conversation without expanding the group. A pinned lead keeps their
-  full card under **Pinned** and gets a **Lead:** shortcut in the group when
-  other members match the filters. A muted lead stays under **Muted**. Filters apply
+  their conversation without expanding the group. Muted agents stay under
+  **Muted**, even the lead or a pinned member. Filters apply
   to the lead just as they do to other rows. Group expansion is remembered in
   this browser. Without a layout, agents appear in a flat alphabetical list
   by alias. Registered agents use their

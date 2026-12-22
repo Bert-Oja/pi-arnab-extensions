@@ -11,7 +11,6 @@ const $ = (id) => document.getElementById(id);
 const OTHER_TOGGLE = "[data-other-toggle]";
 const GROUP_TOGGLE = "[data-group-toggle]";
 const LEAD_CARD = "[data-group-lead]";
-const PINNED_LEAD = "[data-pinned-lead]";
 const groupExpansion = new SidebarGroupExpansion(localStorage);
 const mountPath = appUrl("./").pathname;
 let otherOpen = false;
@@ -58,7 +57,8 @@ function secondLine(a) {
 	return { text: a.idleSince ? `idle ${dur(a.idleSince)}` : "idle" };
 }
 
-function row(a, leadGroup) {
+function row(a, { leadGroup, inGroup = false, lead = leadGroup !== undefined } = {}) {
+	const pinTitle = a.pinned ? "Unpin" : inGroup ? "Keep visible when the team is folded" : "Pin to top";
 	const line = secondLine(a);
 	const dot = a.waitingForInput ? "waiting" : a.state;
 	const displayName = esc(label(a));
@@ -77,17 +77,17 @@ function row(a, leadGroup) {
 		a.subagents > 0 ? `<span class="chip" title="${esc(titleFor(a, "subagents"))}">🤖 ${a.subagents}</span>` : "",
 		a.tasks > 0 ? `<span class="chip" title="${esc(titleFor(a, "tasks"))}">☑️ ${a.tasks}</span>` : "",
 	].join("");
-	const cls = ["agent", a.key === store.selected ? "sel" : "", a.flags > 0 ? "flagged" : a.highlights > 0 ? "starred" : "", a.pinned ? "pinned" : "", a.muted ? "muted" : ""].join(" ");
+	const cls = ["agent", a.key === store.selected ? "sel" : "", a.flags > 0 ? "flagged" : a.highlights > 0 ? "starred" : "", a.pinned && !lead ? "pinned" : "", a.muted ? "muted" : ""].join(" ");
 	const leadAttrs = leadGroup ? ` data-group-lead="${esc(leadGroup)}" role="button" tabindex="0" aria-label="Open ${displayName}, team lead"${a.key === store.selected ? ' aria-current="true"' : ""}` : "";
 	return `<div class="${cls}" data-key="${esc(a.key)}"${leadAttrs}>
-		<span class="ctl"><span class="pin" title="${a.pinned ? "Unpin" : "Pin to top"}">📌</span><span class="mute" title="${a.muted ? "Unmute" : "Mute unread dots"}">🔕</span></span><div class="dot ${esc(dot)}" title="${a.waitingForInput ? "Waiting for input" : esc(a.state)}"></div>
+		<span class="ctl">${lead ? "" : `<span class="pin" title="${pinTitle}">📌</span>`}<span class="mute" title="${a.muted ? "Unmute" : "Mute unread dots"}">🔕</span></span><div class="dot ${esc(dot)}" title="${a.waitingForInput ? "Waiting for input" : esc(a.state)}"></div>
 		<div class="agent-copy">${chips ? `<div class="chips">${chips}</div>` : ""}
 		<div class="agent-lines"><div class="alias${unread ? " unread" : ""}" title="${displayName}">${displayName}${unread ? '<span class="udot"></span>' : ""}</div>
 		<div class="orig" title="${name}">${name}${model ? ` <span class="model" title="${esc(a.model)}">· ${esc(model)}</span>` : ""}</div><div class="line2 ${line.cls ?? ""}">${esc(line.text)}</div></div></div></div>`;
 }
 
 function groupSection(group, index, selectedGroup) {
-	const { id, label: name, leadRow, pinnedLead, rows, reviews, highlights } = group;
+	const { id, label: name, leadRow, pinnedRows, rows, reviews, highlights } = group;
 	const title = esc(name);
 	const groupId = esc(id);
 	let heading = `<div class="team-group-heading"><span class="team-group-title" title="${title}">${title}</span></div>`;
@@ -95,8 +95,8 @@ function groupSection(group, index, selectedGroup) {
 	if (rows.length) {
 		const open = groupExpansion.isOpen(id);
 		const target = `team-group-rows-${index}`;
-		const count = open ? "" : `${rows.length}${leadRow || pinnedLead ? " more" : ""} ${rows.length === 1 ? "agent" : "agents"}`;
-		// Peers only: the lead's own card already shows the lead's flag. The chips stay when the group is open, so
+		const count = open ? "" : `${rows.length}${leadRow || pinnedRows.length ? " more" : ""} ${rows.length === 1 ? "agent" : "agents"}`;
+		// Collapsible members only: the lead's and pinned members' own cards already show their marks. The chips stay when the group is open, so
 		// the header says where to look without a scroll.
 		const reviewLabel = reviews > 0 ? `${reviews} open ${reviews === 1 ? "review" : "reviews"}` : "";
 		const highlightLabel = highlights > 0 ? `${highlights} ${highlights === 1 ? "highlight" : "highlights"}` : "";
@@ -109,14 +109,11 @@ function groupSection(group, index, selectedGroup) {
 			<span class="team-group-title" title="${title}">${title}</span>
 			${count || badges ? `<span class="team-group-meta${badges ? " has-attention" : ""}" aria-hidden="true">${count ? `<span class="team-group-count" title="${count}">${count}</span><span class="team-group-count-short" title="${count}">+${rows.length}</span>` : ""}${badges}</span>` : ""}
 		</button>`;
-		peers = `<div class="team-group-rows" id="${target}"${open ? "" : " hidden"}>${open ? rows.map((a) => row(a)).join("") : ""}</div>`;
+		peers = `<div class="team-group-rows" id="${target}"${open ? "" : " hidden"}>${open ? rows.map((a) => row(a, { inGroup: true })).join("") : ""}</div>`;
 	}
-	let lead = leadRow ? row(leadRow, id) : "";
-	if (pinnedLead) {
-		const leadText = `Lead: ${label(pinnedLead)}`;
-		lead = `<button type="button" class="team-group-lead" title="${esc(leadText)}" data-pinned-lead="${groupId}" data-lead-key="${esc(pinnedLead.key)}"${pinnedLead.key === store.selected ? ' aria-current="true"' : ""}>${esc(leadText)}</button>`;
-	}
-	return `<div class="team-group" data-team-group="${groupId}">${heading}${lead}${peers}</div>`;
+	const lead = leadRow ? row(leadRow, { leadGroup: id }) : "";
+	const pinned = pinnedRows.map((a) => row(a, { inGroup: true })).join("");
+	return `<div class="team-group" data-team-group="${groupId}">${heading}${lead}${pinned}${peers}</div>`;
 }
 
 let afterRender = () => {};
@@ -127,7 +124,7 @@ export function renderSidebar() {
 	const sort = (x, y) => label(x).toLowerCase().localeCompare(label(y).toLowerCase());
 	const selectedSession = (a) => a.ephemeral && a.key === store.selected;
 	const list = store.agents.filter((a) => visible(a) || selectedSession(a)).sort(sort);
-	const { pinned, muted, other, rest, groups, selectedGroup } = sidebarSections(list, store.teamLayout, store.agents, store.selected);
+	const { pinned, muted, other, rest, groups, leads, selectedGroup } = sidebarSections(list, store.teamLayout, store.agents, store.selected);
 	groupExpansion.sync(groups ? groupStorageKey(mountPath, store.user?.id) : null,
 		groups ? store.selected : null, selectedGroup, groups ? groupFilterKey(store.filters) : null);
 	let html = "";
@@ -147,20 +144,20 @@ export function renderSidebar() {
 		const flags = muted.reduce((n, a) => n + (a.flags > 0 ? 1 : 0), 0);
 		const open = store.mutedOpen || store.filters.needs || store.filters.q.trim() !== "" || muted.some((a) => a.key === store.selected);
 		const badge = flags > 0 ? ` <span class="chip flag">⚑ ${flags}</span>` : "";
-		html += `<div class="section mutedhead" data-muted-toggle="1">${open ? "▾" : "▸"} Muted · ${muted.length}${badge}</div>${open ? muted.map((a) => row(a)).join("") : ""}`;
+		html += `<div class="section mutedhead" data-muted-toggle="1">${open ? "▾" : "▸"} Muted · ${muted.length}${badge}</div>${open ? muted.map((a) => row(a, { lead: leads.has(a.key) })).join("") : ""}`;
 	}
 	const agentlist = $("agentlist");
 	const otherFocused = document.activeElement?.matches(OTHER_TOGGLE);
 	const focus = document.activeElement;
 	const focusedGroup = focus?.closest(GROUP_TOGGLE)?.dataset.groupToggle;
-	const focusedLead = focus?.dataset.groupLead ?? focus?.dataset.pinnedLead;
+	const focusedLead = focus?.dataset.groupLead;
 	agentlist.innerHTML = html || '<div class="empty">No agents match these filters.</div>';
 	fitChips(agentlist);
 	if (otherFocused) agentlist.querySelector(OTHER_TOGGLE)?.focus({ preventScroll: true });
 	if (focusedGroup !== undefined || focusedLead !== undefined) {
 		const teamGroup = Array.from(agentlist.querySelectorAll("[data-team-group]")).find((el) => el.dataset.teamGroup === (focusedGroup ?? focusedLead));
 		const toggle = teamGroup?.querySelector(GROUP_TOGGLE);
-		const lead = teamGroup?.querySelector(`${LEAD_CARD}, ${PINNED_LEAD}`);
+		const lead = teamGroup?.querySelector(LEAD_CARD);
 		(focusedGroup !== undefined ? toggle ?? lead : lead ?? toggle)?.focus({ preventScroll: true });
 	}
 	$("count").textContent = `${list.length} of ${store.agents.length} agents`;
@@ -214,8 +211,6 @@ export function initSidebar() {
 			otherOpen = !otherOpen;
 			return renderSidebar();
 		}
-		const pinnedLead = e.target.closest(PINNED_LEAD);
-		if (pinnedLead) return selectAgent(pinnedLead.dataset.leadKey);
 		const team = e.target.closest("[data-team]");
 		if (team) {
 			store.filters.team = team.dataset.team;

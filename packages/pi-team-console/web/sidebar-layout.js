@@ -1,5 +1,5 @@
 // Pure sidebar projection and expansion state. The browser still owns row rendering.
-const canGroup = (a) => a && !a.ephemeral && !a.muted && !a.pinned;
+const canGroup = (a) => a && !a.ephemeral && !a.muted;
 
 export function sidebarSections(list, layout, agents, selected) {
 	const sections = {
@@ -7,7 +7,9 @@ export function sidebarSections(list, layout, agents, selected) {
 		pinned: list.filter((a) => a.pinned && (!a.muted || a.ephemeral)),
 		muted: list.filter((a) => !a.ephemeral && a.muted),
 		other: list.filter((a) => a.ephemeral && !a.pinned),
-		rest: list.filter(canGroup),
+		rest: list.filter((a) => canGroup(a) && !a.pinned),
+		// Leads always show in their group, so pinning them would do nothing.
+		leads: new Set(),
 		groups: undefined,
 		selectedGroup: undefined,
 	};
@@ -16,31 +18,30 @@ export function sidebarSections(list, layout, agents, selected) {
 	const byKey = new Map(agents.map((a) => [a.key, a]));
 	const groupOf = new Map();
 	const groups = layout.map(({ id, label, leadKey, memberKeys }) => {
-		const group = { id, label, leadKey, leadRow: undefined, pinnedLead: undefined, rows: [] };
+		const group = { id, label, leadKey, leadRow: undefined, pinnedRows: [], rows: [] };
 		// A row belongs to at most one group; the first projected group wins.
 		for (const key of memberKeys) if (!groupOf.has(key)) groupOf.set(key, group);
 		return group;
 	});
-	for (const a of sections.pinned) {
+	for (const { leadKey } of groups) if (groupOf.get(leadKey)?.leadKey === leadKey) sections.leads.add(leadKey);
+	const ungrouped = (a) => a.ephemeral || !groupOf.has(a.key);
+	sections.pinned = sections.pinned.filter(ungrouped);
+	sections.rest = sections.rest.filter(ungrouped);
+	for (const a of list.filter(canGroup)) {
 		const group = groupOf.get(a.key);
-		if (!a.ephemeral && group?.leadKey === a.key) group.pinnedLead = a;
-	}
-	sections.rest = sections.rest.filter((a) => {
-		const group = groupOf.get(a.key);
-		if (!group) return true;
-		// Only peers go in the collapsible roster; the lead is already visible.
+		if (!group) continue;
+		// Only the other members collapse; the lead and pinned members always show.
 		if (a.key === group.leadKey) group.leadRow = a;
-		else group.rows.push(a);
-		return false;
-	});
-	sections.groups = groups.filter(({ rows, leadRow }) => leadRow || rows.length > 0).map((group) => ({
+		else (a.pinned ? group.pinnedRows : group.rows).push(a);
+	}
+	sections.groups = groups.filter(({ rows, leadRow, pinnedRows }) => leadRow || pinnedRows.length > 0 || rows.length > 0).map((group) => ({
 		...group,
 		reviews: group.rows.reduce((total, a) => total + (a.flags ?? 0), 0),
 		highlights: group.rows.reduce((total, a) => total + (a.highlights ?? 0), 0),
 	}));
-	// Temporary filters do not change ownership. Only a selected peer needs revealing.
+	// Temporary filters do not change ownership. Only a selected collapsible member needs revealing.
 	const selectedHome = groupOf.get(selected);
-	if (selectedHome && selected !== selectedHome.leadKey && canGroup(byKey.get(selected))) {
+	if (selectedHome && selected !== selectedHome.leadKey && canGroup(byKey.get(selected)) && !byKey.get(selected).pinned) {
 		sections.selectedGroup = selectedHome.id;
 	}
 	return sections;

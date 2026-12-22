@@ -56,34 +56,48 @@ test("projected rows are unique and the separate lead card does not contribute t
 	assert.equal(selectedGroup, grove.id);
 });
 
-test("a pinned lead keeps the byline but does not contribute to peer badges", () => {
+test("a pinned lead stays in their group, and leads are reported so that they get no pin button", () => {
 	const pinnedLead = { ...lead, pinned: true };
-	const rows = [{ ...member, flags: 0, highlights: 0 }, pinnedLead];
-	const { groups, pinned, selectedGroup } = sidebarSections(rows, [grove], rows, lead.key);
+	const rows = [member, pinnedLead];
+	const { groups, leads, pinned, selectedGroup } = sidebarSections(rows, [grove], rows, lead.key);
+	assert.equal(groups[0].leadRow, pinnedLead);
+	assert.deepEqual(groups[0].pinnedRows, []);
 	assert.deepEqual(keys(groups[0].rows), [member.key]);
-	assert.equal(groups[0].leadRow, undefined);
-	assert.equal(groups[0].pinnedLead, pinnedLead);
-	assert.equal(sidebarSections([rows[0]], [grove], rows, null).groups[0].pinnedLead, undefined);
-	assert.deepEqual(sidebarSections([pinnedLead], [grove], rows, null).groups, [], "no group is needed for an already pinned lead alone");
-	assert.equal(groups[0].reviews, 0);
-	assert.equal(groups[0].highlights, 0);
-	assert.deepEqual(keys(pinned), [lead.key]);
-	assert.equal(selectedGroup, undefined, "the pinned row is already visible outside the group");
+	assert.deepEqual(pinned, []);
+	assert.deepEqual([...leads], [lead.key]);
+	assert.equal(selectedGroup, undefined);
+	const flat = sidebarSections(rows, undefined, rows, null);
+	assert.deepEqual([keys(flat.pinned), keys(flat.rest), flat.leads.size], [[lead.key], [member.key], 0], "without a layout, pins go to the top");
 });
 
-test("a muted or ACL-absent lead cannot appear in a byline; groups with no eligible rows disappear", () => {
+test("pinned members stay in their group, outside the rows that fold; other pins go to the top", () => {
+	const pinnedMember = { ...member, pinned: true };
+	const other: Agent = { key: "oriole", name: "Oriole", flags: 1 };
+	const layout = [{ ...grove, memberKeys: [lead.key, member.key, other.key] }];
+	const rows = [pinnedMember, other, lead, { ...unmapped, pinned: true }, { ...scratch, pinned: true }];
+	const { groups, pinned, rest, selectedGroup } = sidebarSections(rows, layout, rows, member.key);
+	assert.deepEqual(keys(groups[0].pinnedRows), [member.key]);
+	assert.deepEqual(keys(groups[0].rows), [other.key]);
+	assert.equal(groups[0].reviews, 1, "a pinned member's own card shows their marks");
+	assert.deepEqual(keys(pinned), [unmapped.key, scratch.key]);
+	assert.deepEqual(rest, []);
+	assert.equal(selectedGroup, undefined, "a pinned member is visible without unfolding");
+	assert.equal(sidebarSections([pinnedMember], layout, rows, null).groups.length, 1, "a pinned member keeps the group visible on their own");
+	const muted = sidebarSections([{ ...pinnedMember, muted: true }], layout, rows, null);
+	assert.deepEqual([muted.groups, keys(muted.muted)], [[], [member.key]]);
+});
+
+test("a muted or ACL-absent lead has no card in the group; groups with no eligible rows disappear", () => {
 	const mutedLead = { ...lead, pinned: true, muted: true };
 	const rows = [member, mutedLead];
 	const onlyLead = { id: "hidden", label: "Hidden", leadKey: "invisible", memberKeys: ["invisible"] };
 	const { groups, muted, pinned } = sidebarSections(rows, [grove, onlyLead], rows, null);
 	assert.equal(groups.length, 1);
 	assert.equal(groups[0].leadRow, undefined);
-	assert.equal(groups[0].pinnedLead, undefined);
 	assert.deepEqual(keys(muted), [lead.key]);
 	assert.deepEqual(pinned, []);
 	const absentLead = sidebarSections([member], [grove], [member], null);
 	assert.equal(absentLead.groups[0].leadRow, undefined);
-	assert.equal(absentLead.groups[0].pinnedLead, undefined);
 	assert.deepEqual(sidebarSections([mutedLead], [grove], rows, null).groups, []);
 });
 
@@ -92,7 +106,6 @@ test("filters can show the lead alone or peers alone without changing peer selec
 	const peersOnly = sidebarSections([member], [grove], rows, lead.key);
 	assert.deepEqual(keys(peersOnly.groups[0].rows), [member.key]);
 	assert.equal(peersOnly.groups[0].leadRow, undefined);
-	assert.equal(peersOnly.groups[0].pinnedLead, undefined);
 	assert.equal(peersOnly.groups[0].reviews, 4);
 	assert.equal(peersOnly.groups[0].highlights, 3);
 	assert.equal(peersOnly.selectedGroup, undefined);
