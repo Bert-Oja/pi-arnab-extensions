@@ -45,6 +45,10 @@ const COMPACT_CHANGED_CHANNEL = "pi-compact-at:changed:v1";
 const COMPACT_TRIGGERED_CHANNEL = "pi-compact-at:triggered:v1";
 const COMPACT_REQUEST_SCHEMA = "pi-compact-at.extension-request.v1";
 const COMPACT_RESPONSE_SCHEMA = "pi-compact-at.extension-response.v1";
+/** How soon to check again whether Pi accepts prompts. */
+const HELD_RETRY_MS = 50;
+/** How long to wait for a prompt to start a turn before sending the next one anyway. */
+const TURN_START_MS = 2_000;
 /** How long a "limit reached" notice stays valid for the compaction it announces. */
 const LIMIT_TRIGGER_TTL_MS = 10_000;
 const STATUS_TIMEOUT_MS = 500;
@@ -101,6 +105,13 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 	let activity: string | null = null;
 	/** Set from the moment Pi starts compacting until it ends, whatever triggered it. */
 	let compacting = false;
+	/** Set for a manual compaction, during which Pi rejects every prompt. In an automatic one, a prompt can be queued into the run. */
+	let manualCompaction = false;
+	/** Web prompts that Pi would reject right now, in the order they were sent. */
+	const held: string[] = [];
+	let heldTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Set when a prompt is sent to an idle agent, until its turn starts or this time passes. Older Pi versions reject another prompt meanwhile. */
+	let startingUntil = 0;
 	/** The /compact command already told the user, so the start event does not say it again. */
 	let compactAnnounced = false;
 	/** The pi-compact-at limit: a number, null for "available, none set", undefined when it is not loaded (or has not answered yet). */
@@ -588,6 +599,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 			if (!canMaintenanceReload(ctx) || !sessionId) return "idle-check";
 			if (waitingForInput) return "prompt";
 			if (compacting) return "compaction";
+			if (held.length) return "queued-messages";
 			if (busy) return "turn";
 			if (closingSession || (checkLocal && sessionTransitionInProgress(sessionId))) return "session-change";
 			if (applyingModel) return "model-change";
@@ -734,11 +746,39 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 			void runControl(prompt);
 			return;
 		}
-		const text = formatWebPrompt(prompt);
-		injected.push(text);
-		if (injected.length > 50) injected.shift();
-		if (working()) pi.sendUserMessage(text, { deliverAs: "steer" });
-		else pi.sendUserMessage(text);
+		held.push(formatWebPrompt(prompt));
+		deliverWhenReady();
+	}
+
+	/** Pi rejects a prompt during a manual compaction, and does not report that to the extension. */
+	function piRejectsPrompts(): boolean {
+		return manualCompaction || (!busy && (Date.now() < startingUntil || ctxRef?.isIdle?.() === false));
+	}
+
+	/** Delivers held prompts, or else a queued reload, once Pi accepts them. Pi is still compacting while it emits session_compact. */
+	function deliverWhenReady(): void {
+		if (heldTimer || (!held.length && !reloadPending)) return;
+		if (piRejectsPrompts()) {
+			heldTimer = setTimeout(() => {
+				heldTimer = undefined;
+				deliverWhenReady();
+			}, HELD_RETRY_MS);
+			heldTimer.unref?.();
+			return;
+		}
+		if (held.length) {
+			// A queued reload waits for these: agent_settled starts it.
+			const text = held.shift()!;
+			injected.push(text);
+			if (injected.length > 50) injected.shift();
+			if (!busy) startingUntil = Date.now() + TURN_START_MS;
+			// When the agent is idle, "steer" starts a turn.
+			pi.sendUserMessage(text, { deliverAs: "steer" });
+			deliverWhenReady();
+		} else if (!working()) {
+			reloadPending = false;
+			dispatchReload();
+		}
 	}
 
 	async function handleModelRequest(request: ModelRequest): Promise<void> {
@@ -868,8 +908,9 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 				return pi.getThinkingLevel();
 			},
 			requestReload: () => {
-				if (working()) {
+				if (working() || piRejectsPrompts()) {
 					reloadPending = true;
+					deliverWhenReady();
 					return "queued";
 				}
 				dispatchReload();
@@ -1099,6 +1140,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 	pi.on("agent_start", async (_event: AnyCtx, ctx: AnyCtx) => {
 		if (ctx) ctxRef = ctx;
 		busy = true;
+		startingUntil = 0;
 		pushStatus();
 		void refreshCounts();
 	});
@@ -1186,6 +1228,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 
 	pi.on("session_before_compact", async (event: AnyCtx) => {
 		compacting = true;
+		manualCompaction = event?.reason === "manual";
 		if (!compactAnnounced && client) {
 			const trigger = limitTrigger && Date.now() - limitTrigger.at < LIMIT_TRIGGER_TTL_MS ? limitTrigger : undefined;
 			const why = trigger
@@ -1219,16 +1262,15 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 
 	function endCompaction(): void {
 		compacting = false;
+		manualCompaction = false;
 		compactAnnounced = false;
 		pushStatus();
-		if (reloadPending && !busy) {
-			reloadPending = false;
-			dispatchReload();
-		}
+		deliverWhenReady();
 	}
 
 	pi.on("agent_settled", async () => {
 		busy = false;
+		startingUntil = 0;
 		activity = null;
 		pushStatus();
 		void refreshCounts();
@@ -1247,6 +1289,7 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 		busy = false;
 		waitingForInput = false;
 		compacting = false;
+		manualCompaction = false;
 		compactAnnounced = false;
 		activity = null;
 		taskReader.forget();
@@ -1266,6 +1309,12 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 	pi.on("session_shutdown", async () => {
 		releaseShutdown?.();
 		releaseShutdown = undefined;
+		clearTimeout(heldTimer);
+		heldTimer = undefined;
+		if (held.length) {
+			const count = held.splice(0).length;
+			client?.send({ type: "message", role: "note", text: `⚠️ The session ended before the agent received your last ${count === 1 ? "message" : `${count} messages`}. Please send ${count === 1 ? "it" : "them"} again.` });
+		}
 		stopBridge();
 		releaseRoot();
 		isRoot = false;

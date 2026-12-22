@@ -448,7 +448,7 @@ test("web prompts reach the agent attributed, are not echoed back, and the reply
 		// The prompt is injected by the bridge; wait for it through the fake.
 		await fake.waitSent(1);
 		assert.equal(fake.sent[0]?.text, "[Arnab (id: arnab)]: run the tests");
-		assert.equal(fake.sent[0]?.options, undefined);
+		assert.deepEqual(fake.sent[0]?.options, { deliverAs: "steer" });
 
 		await fake.fire("agent_start", {}, ctx);
 		await browser.waitFor((m): m is Extract<HubToBrowser, { type: "agents" }> => agentsMsg(m) && agentOf(m)?.state === "busy");
@@ -1133,6 +1133,54 @@ test("compaction shows as working with a note at the start and the end, whoever 
 		assert.deepEqual(await fake.results("session_before_compact", { reason: "manual" }, ctx), [undefined]);
 		assert.deepEqual(await fake.results("session_compact", { compactionEntry: {} }, ctx), [undefined]);
 		assert.deepEqual(await fake.results("session_compact_failed", { aborted: true }, ctx), [undefined]);
+	});
+});
+
+const noteLike = (pattern: RegExp) => (m: HubToBrowser): m is Extract<HubToBrowser, { type: "message" }> =>
+	m.type === "message" && m.message.role === "note" && pattern.test(m.message.text);
+
+test("messages sent during /compact are held, then delivered in order once Pi accepts prompts, before a queued reload", async () => {
+	await withExtension(async ({ browser, fake, ctx }) => {
+		let idle = true;
+		ctx.isIdle = () => idle;
+		for (const [end, event] of [["session_compact", { reason: "manual", compactionEntry: {} }], ["session_compact_failed", { reason: "manual", aborted: true }]] as const) {
+			const before = fake.sent.length;
+			idle = false;
+			await fake.fire("session_before_compact", { reason: "manual" }, ctx);
+			for (const text of [`one ${end}`, `two ${end}`, "/reload"]) browser.send({ type: "send", agentKey: KEY, text });
+			await browser.waitFor(noteLike(/reload/i));
+			// Pi still rejects prompts while it emits the event.
+			await fake.fire(end, event, ctx);
+			await new Promise((resolve) => setTimeout(resolve, 120));
+			assert.equal(fake.sent.length, before);
+			idle = true;
+			await fake.waitSent(before + 1);
+			await fake.fire("agent_start", {}, ctx);
+			await fake.waitSent(before + 2);
+			assert.deepEqual(fake.sent.slice(before), [`one ${end}`, `two ${end}`].map((text) => ({ text: `[Arnab (id: arnab)]: ${text}`, options: { deliverAs: "steer" } })));
+			await fake.fire("agent_settled", {}, ctx);
+			assert.equal(fake.sent.at(-1)?.text, "/web-reload");
+		}
+	});
+});
+
+test("an automatic compaction does not delay messages, and a session that ends says which were not delivered", async () => {
+	await withExtension(async ({ browser, fake, ctx }) => {
+		await fake.fire("agent_start", {}, ctx);
+		ctx.isIdle = () => false;
+		await fake.fire("session_before_compact", { reason: "threshold" }, ctx);
+		browser.send({ type: "send", agentKey: KEY, text: "during automatic" });
+		await fake.waitSent(1);
+		await fake.fire("session_compact", { reason: "threshold", compactionEntry: {} }, ctx);
+		await fake.fire("agent_settled", {}, ctx);
+
+		await fake.fire("session_before_compact", { reason: "manual" }, ctx);
+		browser.send({ type: "send", agentKey: KEY, text: "too late" });
+		await browser.waitFor(messageWith("too late"));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		await fake.fire("session_shutdown", { reason: "quit" }, ctx);
+		await browser.waitFor(noteLike(/ended before the agent received your last message\. Please send it again/));
+		assert.equal(fake.sent.length, 1);
 	});
 });
 

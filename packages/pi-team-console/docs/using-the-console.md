@@ -87,7 +87,8 @@ Team tags, access rules, pins, and mutes are not changed by the editor.
   "compacting context…" and the chat gets a note when it starts and when it ends
   or fails. Compaction spends tokens, so it is not shown as idle. The start note
   says why: the context nearly full, overflowed, reached your `pi-compact-at`
-  limit, or was requested manually.
+  limit, or was requested manually. You can keep typing: the agent gets your
+  messages when the compaction ends, even if it fails.
 - **Compaction limit** (optional [`pi-compact-at`](../../pi-compact-at)): when that
   extension is loaded in an agent, the context popover shows "Compacts at 250,000
   tokens (70,000 to go)", marked "default" when it comes from the default in
