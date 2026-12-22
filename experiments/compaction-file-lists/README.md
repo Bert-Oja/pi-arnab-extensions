@@ -58,7 +58,7 @@ unnamed=4.8 unnamedInSpan=2.6 unnamedInNewest=2.7 searched=1.3
 Continue if `listTokens` is 0, the written summary has not grown to replace the
 lists, and no open task, hold or standing instruction was lost.
 
-Stop and turn the extension off if the agent edits the wrong copy of a file,
+Stop and turn the feature off if the agent edits the wrong copy of a file,
 redoes finished work, or loses a hold. If it only has to search for files more
 often than before, try option C from the ADR.
 
@@ -67,7 +67,8 @@ agent that returns to many earlier files before turning this on more widely.
 
 ## Results
 
-Trial started 2026-12-22 on Dev Agent 2, after its 43rd compaction.
+Trial started 2026-12-22 on Dev Agent 2, after its 43rd compaction, with the
+feature in a separate extension that only this agent loaded.
 
 | Compaction | List tokens | Written tokens | From memory: changed files, open tasks, holds |
 | --- | --- | --- | --- |

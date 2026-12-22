@@ -129,6 +129,25 @@ The reason is `manual`, `automatic`, `automatic at the 280k limit` (set with
 note never starts a turn: an idle agent sees it on its next one, and a working
 agent may see it one step later. Other sessions, including subagents, get no note.
 
+## File lists in summaries
+
+Pi adds the path of every file an agent has read or changed to each compaction
+summary, and carries the whole list into the next one. In a session that runs for
+weeks this can reach tens of thousands of tokens. For a registered agent, this
+extension leaves the lists out; Pi writes the rest of the summary as usual, and its
+text still names files. Other sessions, including subagents, keep Pi's behaviour.
+There is no setting for this. [ADR 0002](../../docs/adr/0002-compaction-file-lists.md)
+has the reasons and risks.
+
+Pi may fix this itself. At an agent's first compaction after a load, the extension
+compacts a small made-up session in memory, without calling a model, to check that
+Pi still carries every old path forward. If Pi does not, or anything fails, Pi's
+own behaviour applies and one warning is shown.
+
+To remove the feature, delete `src/drop-file-lists/`, its import and call in
+`src/index.ts`, `test/drop-file-lists.test.ts` and this section. Pi then starts its
+lists again; earlier paths are not added back, but remain in the session file.
+
 ## Agent tools
 
 | Tool | Purpose |
@@ -323,6 +342,8 @@ npm run check
 ```
 
 The checks run strict TypeScript checking and Node's built-in test runner.
+The compaction tests run Pi's own compaction. To test a new Pi version before
+updating, run `PI_DIR=/path/to/node_modules/@earendil-works/pi-coding-agent npm test`.
 Extensions are loaded through Pi's TypeScript runtime, so no build step is
 required.
 

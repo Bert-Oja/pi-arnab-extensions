@@ -8,7 +8,7 @@ const PATHS = Array.from({ length: 2_000 }, (_, i) => `old-${i}.ts`);
 
 /**
  * Whether the running Pi still copies every path from the last summary into the next one, which is the behaviour this
- * extension exists to undo. Compacts a small in-memory session with a stand-in for the model: no network, a few
+ * folder exists to undo. Compacts a small in-memory session with a stand-in for the model: no network, a few
  * milliseconds. Any change to the rule (a cap, an age limit, dropping missing files, no lists) makes this false.
  */
 export async function carriesOldPaths(sdk: typeof Sdk): Promise<boolean> {

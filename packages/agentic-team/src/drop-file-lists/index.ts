@@ -1,4 +1,4 @@
-import type { ExtensionAPI, SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
 import * as runningPi from "@earendil-works/pi-coding-agent";
 
 import { carriesOldPaths } from "./probe.ts";
@@ -20,29 +20,30 @@ export function dropFileLists(preparation: SessionBeforeCompactEvent["preparatio
 	return true;
 }
 
-/** Asks agentic-team whether this session is a registered agent. Without that extension nobody answers, so it is not. */
-async function isTeamAgent(pi: ExtensionAPI, sessionId: string): Promise<boolean> {
-	let answer: Promise<{ self: { status: string } | null }> | undefined;
-	pi.events.emit("pi-agentic-team:resolve:v1", { sessionId, agentIds: [], respond: (result: typeof answer) => { answer = result; } });
-	return (await answer)?.self?.status === "active";
-}
-
-export default function piCompactNoFileLists(pi: ExtensionAPI, sdk: typeof runningPi = runningPi): void {
+/**
+ * Leaves the file lists out of a team agent's compaction summaries, until Pi stops carrying every old path forward.
+ * Nothing else depends on this folder: to remove the feature, see "File lists in summaries" in the README.
+ */
+export function dropFileListsForTeamAgents(
+	pi: ExtensionAPI,
+	isTeamAgent: (ctx: ExtensionContext) => Promise<boolean>,
+	sdk: typeof runningPi = runningPi,
+): void {
 	let probe: Promise<boolean> | undefined;
 	let warned = false;
 
 	pi.on("session_before_compact", async (event, ctx) => {
 		// Whatever goes wrong, compaction continues with Pi's own behaviour.
 		const keepPiDefault = (reason: string) => {
-			if (!warned) ctx.ui.notify(`pi-compact-no-file-lists did nothing: ${reason}`, "warning");
+			if (!warned) ctx.ui.notify(`File lists stay in compaction summaries: ${reason}`, "warning");
 			warned = true;
 		};
 		try {
-			if (!(await isTeamAgent(pi, ctx.sessionManager.getSessionId()))) return;
+			if (!(await isTeamAgent(ctx))) return;
 			if (!(await (probe ??= carriesOldPaths(sdk)))) {
-				keepPiDefault("this Pi version no longer carries every old file path forward, so the extension may not be needed.");
+				keepPiDefault("this Pi version no longer carries every old file path forward, so src/drop-file-lists may not be needed.");
 			} else if (!dropFileLists(event.preparation)) {
-				keepPiDefault("it does not work with this Pi version.");
+				keepPiDefault("removing them does not work with this Pi version.");
 			}
 		} catch (error) {
 			keepPiDefault(error instanceof Error ? error.message : String(error));

@@ -11,6 +11,7 @@ import { TEAM_COMMANDS } from "./commands.ts";
 import { noteCompactions } from "./compaction-note.ts";
 import { agentsInTeams, resolveAudience } from "./audience.ts";
 import { readConsoleAliases, readConsoleTeam } from "./console-alias.ts";
+import { dropFileListsForTeamAgents } from "./drop-file-lists/index.ts";
 import { hierarchyFields } from "./hierarchy.ts";
 import { IDENTITY_CHANGED_EVENT, RESOLVE_IDENTITY_EVENT, resolveIdentities, type ResolveIdentityRequest } from "./identity-events.ts";
 import { InboxDelivery, resolveTeamSender } from "./inbox-delivery.ts";
@@ -378,6 +379,7 @@ export default function teamExtension(pi: ExtensionAPI) {
 	}
 
 	noteCompactions(pi, isTeamAgent);
+	dropFileListsForTeamAgents(pi, isTeamAgent);
 
 	pi.on("model_select", async (event) => {
 		if (selfAgentId && selfInstanceId) await publishModel(selfAgentId, selfInstanceId, modelReference(event.model));

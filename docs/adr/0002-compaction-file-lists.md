@@ -1,7 +1,7 @@
 # ADR 0002: Leave file lists out of compaction summaries
 
-**Status:** On trial, 2026-12-22. Built and approved for one agent; the trial
-decides whether it is accepted. Checked against Pi 1.11.0.
+**Status:** On trial, 2026-12-22. Tested on one agent first, then moved into
+Agentic Team. The trial decides whether it stays. Checked against Pi 1.11.0.
 
 ## Context
 
@@ -137,12 +137,13 @@ an exact record of the latest work, but not of earlier work.
 
 ## Decision
 
-Use **B**, in a small extension,
-[`pi-compact-no-file-lists`](../../packages/pi-compact-no-file-lists/README.md),
-that is not loaded by default. If the trial shows that
-agents lose track of files, move to **C** first, then **A**.
+Use **B**, as a separate folder in the
+[Agentic Team extension](../../packages/agentic-team/README.md#file-lists-in-summaries),
+`src/drop-file-lists/`, because every long-running agent has this problem. Nothing
+else depends on the folder, so it is easy to remove. It started as a separate
+trial extension. If agents lose track of files, move to **C** first, then **A**.
 
-The extension handles Pi's `session_before_compact` event. It:
+The code handles Pi's `session_before_compact` event. It:
 
 1. empties the collected paths in `event.preparation.fileOps`; and
 2. removes the list blocks from `event.preparation.previousSummary`, leaving the
@@ -150,13 +151,13 @@ The extension handles Pi's `session_before_compact` event. It:
 
 Pi then writes the summary as usual, with the same model and prompt.
 
-It acts only for a registered team agent, which it checks at each compaction by
-asking the Agentic Team extension. These are the sessions that run for weeks.
+It acts only for a registered team agent, which it checks at each compaction.
+These are the sessions that run for weeks.
 Everyone else, including someone who installs our extensions but does not
 register a team agent, keeps Pi's default.
 
 Pi documents the event but not that handlers may change `preparation`. It works
-because Pi passes the same object on to its summarizer. The extension's tests run
+because Pi passes the same object on to its summarizer. The tests run
 Pi's own compaction, manual and automatic, between turns and in the middle of one,
 with a stand-in for the model. They can be run against a new Pi version before
 updating. If an update does break this, Pi's lists come back; no conversation is
@@ -165,7 +166,7 @@ lost.
 ### If Pi fixes this
 
 Pi's fix should win. We do not check version numbers, because we cannot know which
-version will have it. Instead the extension tests what the running Pi does:
+version will have it. Instead the code tests what the running Pi does:
 
 ```mermaid
 flowchart TD
@@ -174,7 +175,7 @@ flowchart TD
     T -->|yes| Q{"Does Pi still carry<br/>every old path forward?<br/>checked once per load"}
     Q -->|yes| B["Leave the lists out"]
     Q -->|"no, or the check fails"| W["Pi's own behaviour<br/>+ one warning"]
-    W --> R["We review this ADR and<br/>remove the extension"]
+    W --> R["We review this ADR and<br/>remove the folder"]
 ```
 
 The check compacts a made-up session whose last summary lists 2,000 old paths,
@@ -185,7 +186,7 @@ user has to turn on. A new Pi version is loaded only when an agent restarts, and
 the check then runs again.
 
 When it warns, compare Pi's new behaviour with options A to C. If it is good
-enough, remove the extension and mark this ADR superseded.
+enough, remove the folder and mark this ADR superseded.
 
 ## Consequences
 
@@ -195,7 +196,7 @@ enough, remove the extension and mark this ADR superseded.
   `git status` or `git diff` for its changes, not rely on memory.
 - Nothing is deleted. Earlier lists and every tool call remain in the session
   file.
-- Turning the extension off brings Pi's lists back, starting from that point.
+- Removing the folder brings Pi's lists back, starting from that point.
   Paths from before then are not added back.
 - Pi also adds file lists when it summarizes a branch after `/tree`. This decision
   does not change those.

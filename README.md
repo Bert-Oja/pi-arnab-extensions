@@ -49,7 +49,6 @@ Follow the [first-agent recipe](recipes/getting-started/README.md) to add more a
 | [Background Jobs](packages/pi-background-jobs/README.md) | Run a command without keeping the agent in a tool call. |
 | [Watch](packages/pi-watch/README.md) | Notify an agent when an external condition changes. |
 | [Compact At](packages/pi-compact-at/README.md) | Set a context compaction target; does nothing until you set a limit. |
-| [Compact without file lists](packages/pi-compact-no-file-lists/README.md) | Trial: leave Pi's growing file lists out of compaction summaries. Not loaded by default. |
 | [Team Console](packages/pi-team-console/README.md) · optional | Chat, inspect tools, review requests, and see jobs, watches, and usage in a self-hosted web UI. |
 | [Discord Remote](packages/discord-remote/README.md) · optional | Chat with and steer agents from Discord. |
 
