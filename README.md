@@ -1,4 +1,4 @@
-# pi-arnab-extensions
+# pi-agent-team
 
 **Run a team of [Pi](https://pi.dev/) agents without micromanaging them.**
 
@@ -15,7 +15,7 @@ Give an agent a standing role as team lead and a goal to work toward. The lead w
 With Pi and Node.js 22.19 or newer, install the default extensions:
 
 ```bash
-pi install git:github.com/hirak99/pi-arnab-extensions@main
+pi install git:github.com/hirak99/pi-agent-team@main
 ```
 
 > [!NOTE]

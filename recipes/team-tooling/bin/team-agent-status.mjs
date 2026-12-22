@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 // The agentic-team store, resolved relative to this recipe inside the
-// pi-arnab-extensions monorepo. Override with TEAM_AGENT_STORE_MODULE.
+// pi-agent-team monorepo. Override with TEAM_AGENT_STORE_MODULE.
 const DEFAULT_STORE_MODULE = resolve(
 	dirname(fileURLToPath(import.meta.url)),
 	"../../../packages/agentic-team/src/store.ts",

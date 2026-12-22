@@ -29,7 +29,7 @@ in `[Service]`.
 Description=Pi Team Console hub
 
 [Service]
-ExecStart=/absolute/path/to/node --experimental-strip-types --disable-warning=ExperimentalWarning /absolute/path/to/pi-arnab-extensions/packages/pi-team-console/src/cli.ts serve
+ExecStart=/absolute/path/to/node --experimental-strip-types --disable-warning=ExperimentalWarning /absolute/path/to/pi-agent-team/packages/pi-team-console/src/cli.ts serve
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 
@@ -71,10 +71,10 @@ Keep `PATH` usable for the sessions the hub launches.
     <string>/absolute/path/to/node</string>
     <string>--experimental-strip-types</string>
     <string>--disable-warning=ExperimentalWarning</string>
-    <string>/absolute/path/to/pi-arnab-extensions/packages/pi-team-console/src/cli.ts</string>
+    <string>/absolute/path/to/pi-agent-team/packages/pi-team-console/src/cli.ts</string>
     <string>serve</string>
   </array>
-  <key>WorkingDirectory</key><string>/absolute/path/to/pi-arnab-extensions</string>
+  <key>WorkingDirectory</key><string>/absolute/path/to/pi-agent-team</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>

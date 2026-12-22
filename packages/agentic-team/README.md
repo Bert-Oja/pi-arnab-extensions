@@ -18,12 +18,12 @@ leads, duties, and when to bring a decision to a person.
 Agentic Team loads by default from the monorepo:
 
 ```bash
-pi install git:github.com/hirak99/pi-arnab-extensions@main
+pi install git:github.com/hirak99/pi-agent-team@main
 ```
 
 See [installation](../../docs/installation.md) for a local checkout or to load
 this extension alone. For one run from a checkout with its npm dependencies
-installed, use `pi -e /path/to/pi-arnab-extensions/packages/agentic-team/src/index.ts`.
+installed, use `pi -e /path/to/pi-agent-team/packages/agentic-team/src/index.ts`.
 
 Review and trust the source before installation. Like every Pi extension, it runs
 with the same operating-system permissions as Pi.

@@ -3,7 +3,7 @@
 A first agent in five steps. It then becomes your coordinator and can set up the rest.
 
 1. **Install** the extensions (Pi must already work):
-   `pi install git:github.com/hirak99/pi-arnab-extensions@main`
+   `pi install git:github.com/hirak99/pi-agent-team@main`
    This loads Agentic Team, Worklist, Watch, Background Jobs and Compact At.
    Already using `pi-tasks`? See [choosing a task provider](../../docs/installation.md#choose-a-task-provider).
 2. **Pick one root directory for all agents**, e.g. `~/agents/`. Nothing forces agents to live

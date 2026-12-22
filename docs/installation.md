@@ -4,15 +4,15 @@ Start with Pi and Node.js 22.19 or newer. To load Agentic Team, Worklist, Watch,
 Background Jobs and Compact At, install the Git package:
 
 ```bash
-pi install git:github.com/hirak99/pi-arnab-extensions@main
+pi install git:github.com/hirak99/pi-agent-team@main
 ```
 
 If you have a checkout instead, install its dependencies and use its absolute path:
 
 ```bash
-cd /path/to/pi-arnab-extensions
+cd /path/to/pi-agent-team
 npm install
-pi install /path/to/pi-arnab-extensions
+pi install /path/to/pi-agent-team
 ```
 
 To load only Agentic Team from a checkout, use a resource filter on the package
@@ -22,7 +22,7 @@ in `~/.pi/agent/settings.json` (replace the path, and keep your other settings):
 {
   "packages": [
     {
-      "source": "/path/to/pi-arnab-extensions",
+      "source": "/path/to/pi-agent-team",
       "extensions": ["packages/agentic-team/src/index.ts"]
     }
   ]

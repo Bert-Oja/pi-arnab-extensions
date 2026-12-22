@@ -14,7 +14,7 @@ The `bin/` scripts `team-agent-status.mjs`, `team-agent-registration.mjs`,
 Inspect or start registered Pi team agents in tmux. Prerequisites: `tmux`,
 `node` (>= 22, override `NODE_BIN`), `pi` on `PATH` (override `PI_BIN`), and
 the agentic-team store (override `TEAM_AGENT_STORE_MODULE` if this recipe is
-not inside the pi-arnab-extensions monorepo).
+not inside the pi-agent-team monorepo).
 
 Config: `${XDG_CONFIG_HOME:-$HOME/.config}/team-agents/team-agents.conf`
 (override `TEAM_AGENT_CONFIG`), one agent per line, mode 600:

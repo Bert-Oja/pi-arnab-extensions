@@ -33,7 +33,7 @@ POSIX/Bash environment; Windows process-tree behavior is not verified.
 Install the monorepo and select this extension, or load a local clone directly:
 
 ```bash
-pi -e /path/to/pi-arnab-extensions/packages/pi-background-jobs/src/index.ts
+pi -e /path/to/pi-agent-team/packages/pi-background-jobs/src/index.ts
 ```
 
 The `job_*` tools, storage, and EventBus channels are distinct from
