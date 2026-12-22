@@ -167,7 +167,7 @@ Team tags, access rules, pins, and mutes are not changed by the editor.
   and has the same zoom and pan controls. **Back to chat** (or Escape) returns
   to the same spot without changing your draft.
   **Show source** reveals the code in the chat. Unsupported or invalid diagrams
-  remain plain code. Earlier replies also work: the Console keeps the original
+  remain plain code, as do any beyond the first 12 in one message. Earlier replies also work: the Console keeps the original
   Markdown, not the rendered image. A connected agent gets a short
   hint when its hub supports Mermaid, even if no browser tab is open.
 - **Phones**: scrolling the chat down folds the header, status bar and tabs away

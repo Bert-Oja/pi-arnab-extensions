@@ -251,7 +251,7 @@ test("a supporting hub gives a transient Mermaid prompt hint; an older hub on re
 	const vendor = { "/vendor/mermaid.min.js": createRequire(import.meta.url).resolve("mermaid/dist/mermaid.min.js") };
 	await withExtension(async ({ fx, browser, fake, ctx }) => {
 		const run = () => fake.results("before_agent_start", { systemPrompt: "Other hooks remain." }, ctx);
-		const hint = "Team Console renders fenced `mermaid` code blocks as diagrams in your replies. Use Mermaid when a diagram would communicate something more clearly than text alone.";
+		const hint = "Team Console renders fenced `mermaid` code blocks as diagrams in your replies. Use Mermaid when a diagram would communicate something more clearly than text alone. Use at most 10 diagrams per message.";
 		browser.close();
 		for (let i = 0; i < 2; i++) assert.deepEqual(await run(), [{ systemPrompt: `Other hooks remain.\n\n${hint}` }]);
 		assert.deepEqual(fake.sent, []);

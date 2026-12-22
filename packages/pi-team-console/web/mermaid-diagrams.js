@@ -10,7 +10,8 @@ const LOAD_TIMEOUT_MS = 60_000;
 const RENDER_TIMEOUT_MS = 10_000;
 // Start drawing a little before a diagram scrolls into view.
 const LOOKAHEAD = "600px 0px";
-const CACHE_MAX = 24;
+// Drawn diagrams kept for redraws, at about 15–25 KB each.
+const CACHE_MAX = 48;
 const cache = new Map();
 const visible = new Set();
 const stateKeys = new WeakMap();

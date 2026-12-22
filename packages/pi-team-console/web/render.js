@@ -151,6 +151,10 @@ export function renderInline(text) {
 	return renderWith(text, true);
 }
 
+// Diagrams drawn per message; later ones stay as code. Agents are told 10 (src/bridge/index.ts), so a slight
+// overcount still renders.
+export const MAX_DIAGRAMS = 12;
+
 function renderWith(text, inline, diagrams = false) {
 	const nonce = Math.random().toString(36).slice(2, 10).replace(/[^a-z0-9]/g, "x");
 	const stash = [];
@@ -160,7 +164,7 @@ function renderWith(text, inline, diagrams = false) {
 		const renderer = new marked.Renderer();
 		const plainCode = renderer.code.bind(renderer);
 		renderer.code = (token) => {
-			if (token.lang?.trim().toLowerCase() !== "mermaid" || sources.length >= 4) return plainCode(token);
+			if (token.lang?.trim().toLowerCase() !== "mermaid" || sources.length >= MAX_DIAGRAMS) return plainCode(token);
 			return `<pre>zqdiagram${nonce}n${sources.push(token.text) - 1}zq</pre>`;
 		};
 		options.renderer = renderer;
