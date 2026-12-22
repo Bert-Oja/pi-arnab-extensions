@@ -34,6 +34,21 @@ checked automatically. The permanent agent plans the batch, checks the results
 and owns the conclusion. The `TaskCreate` and `team_send_message` tools carry
 the same reminder.
 
+## Put the brief in the task
+
+When assigning a task to another agent, put the full brief in its description:
+what to do, why, constraints, how to tell it is done and where results go. The
+assignment notice wakes the agent and delivers the description, which is enough
+for it to start. Do not send a separate team message about the same work; the
+agent would wake first with the task alone and then again for the brief.
+
+When handing off a task you own, update its description in the same
+`TaskUpdate` so it stands on its own. Someone who is not the assignee can only
+reassign it, not edit it. Put large material, such as logs or data, in a file
+and give its path. A description over 4,000 characters is not included in the
+notice; the notice gives its length and asks the agent to read it with
+`TaskGet`. The `TaskCreate` and `TaskUpdate` tools carry the same guideline.
+
 ## Message the smallest audience that can act
 
 Use `team_search_agents` to find a particular teammate, or `team_list_agents`

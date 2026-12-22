@@ -8,6 +8,7 @@ import test, { type TestContext } from "node:test";
 import { Worker } from "node:worker_threads";
 import type { Registration, Resolver } from "../src/identity.ts";
 import { LocalWorklist } from "../src/worklist.ts";
+import { BRIEF_INLINE_MAX } from "../src/notifications.ts";
 
 function fixture(t: TestContext) {
 	const root = mkdtempSync(join(tmpdir(), "worklist-"));
@@ -244,6 +245,33 @@ test("a delayed registry lookup cannot reclaim a team binding from a newer sessi
 		assert.equal(current.summary().open, 1);
 		assert.equal(stale.summary().open, 0);
 	} finally { stale.close(); }
+});
+
+test("assignment notices carry the description whole, or point to TaskGet when it is too long", async (t) => {
+	const { session, register } = fixture(t);
+	const lead = register("brief-lead", "Lead");
+	const worker = register("brief-worker", "Worker");
+	const other = register("brief-other", "Other");
+	const a = session(lead.sessionId, true), b = session(worker.sessionId, true), c = session(other.sessionId, true);
+	await b.refreshIdentity(); await c.refreshIdentity();
+	const brief = "Check the March export.\n\nDone when every row has a region. Results go to out/regions.json.";
+	await a.create({ subject: "Fill regions", description: `  ${brief}\n`, assignee: worker.agentId });
+	assert.deepEqual(await notices(b), [`Lead assigned you T#1 — Fill regions.\nDescription:\n${brief}`]);
+
+	await a.create({ subject: "No brief", assignee: worker.agentId });
+	assert.deepEqual(await notices(b), ["Lead assigned you T#2 — No brief."]);
+
+	const exact = "x".repeat(BRIEF_INLINE_MAX);
+	await a.create({ subject: "At the limit", description: exact, assignee: worker.agentId });
+	assert.equal((await notices(b))[0], `Lead assigned you T#3 — At the limit.\nDescription:\n${exact}`);
+
+	await a.create({ subject: "Long brief", description: "y".repeat(BRIEF_INLINE_MAX + 1), blockedBy: [1], assignee: worker.agentId });
+	assert.deepEqual(await notices(b), ["Lead assigned you T#4 — Long brief. Blocked by T#1.\nThe description is 4,001 characters, too long to include here. Read it with TaskGet T#4 before starting."]);
+
+	// A handoff by the assignee carries the updated description in the same call.
+	await b.update({ taskId: 1, description: "Now only rows from April.", assignee: other.agentId });
+	assert.deepEqual(await notices(c), ["Worker assigned you T#1 — Fill regions.\nDescription:\nNow only rows from April."]);
+	assert.deepEqual(await notices(b), []);
 });
 
 test("apply permissions against the pre-update owner, preserve results, and notify on reassignment", async (t) => {

@@ -4,14 +4,25 @@ import { transaction } from "./database.ts";
 import { currentOwner, type Owner } from "./identity.ts";
 import type { Status } from "./api.ts";
 
-interface Task { id: number; subject: string; creator: string; assignee: string; status: Status; result: string | null }
+interface Task { id: number; subject: string; description?: string; creator: string; assignee: string; status: Status; result: string | null }
 const open = (status: Status) => status === "pending" || status === "in_progress";
 const title = (task: Task) => `T#${task.id} — ${task.subject}`;
+/** The assignment notice carries the brief whole or not at all: a cut brief reads as complete. About 1,000 tokens. */
+export const BRIEF_INLINE_MAX = 4_000;
+const brief = (task: Task) => {
+	const text = task.description?.trim() ?? "";
+	if (!text) return "";
+	if (text.length > BRIEF_INLINE_MAX) {
+		return `\nThe description is ${text.length.toLocaleString("en-US")} characters, too long to include here. Read it with TaskGet T#${task.id} before starting.`;
+	}
+	return `\nDescription:\n${text}`;
+};
 const blockers = (ids: number[]) => ids.length ? ` Blocked by ${ids.map((id) => `T#${id}`).join(", ")}.` : "";
 
 /** Notification matrix (ADR 0001). Decisions run inside the task transaction, not on delivery.
  * - Self-creation, ordinary edits and repeated transitions are silent.
- * - Assignment informs the new and former owners, except the actor. Include outstanding blockers.
+ * - Assignment informs the new and former owners, except the actor. Include outstanding blockers, and the
+ *   description when it fits (BRIEF_INLINE_MAX); otherwise say how long it is and to read it with TaskGet.
  * - Closing delegated work informs its creator, with the result, including cancellation.
  * - An open dependent becomes ready only after its LAST blocker clears. Attaching an already
  *   completed prerequisite to a ready task also signals readiness. A later reopen can block it again.
@@ -34,7 +45,7 @@ export class Notifications {
 	assignment(task: Task, old: string | undefined, unresolved: number[]): void {
 		if (old === task.assignee) return;
 		if (task.assignee !== this.actor.key) {
-			this.add(task.assignee, `${this.actor.name ?? "Another session"} assigned you ${title(task)}.${blockers(unresolved)}`);
+			this.add(task.assignee, `${this.actor.name ?? "Another session"} assigned you ${title(task)}.${blockers(unresolved)}${brief(task)}`);
 		}
 		if (old && old !== this.actor.key) this.add(old, `${title(task)} was reassigned. It is no longer yours.`);
 	}

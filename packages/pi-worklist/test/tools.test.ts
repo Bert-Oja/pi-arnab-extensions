@@ -75,6 +75,13 @@ test("registers only the four tools and /tasks, with delegation guidance", () =>
 	for (const name of ["TaskCreate", "TaskUpdate"]) assert.match(tool(name).description, /notifies.*wake/);
 	assert.match(tool("TaskUpdate").description, /without calling TaskGet.*result.*complete or cancel/);
 	assert.match(tool("TaskCreate").promptGuidelines?.[0] ?? "", /not batches of repetitive items.*fresh subagents.*machine-parseable/);
+	// The brief belongs in the task: the assignment notice delivers it, so no second message.
+	for (const name of ["TaskCreate", "TaskUpdate"]) assert.match(tool(name).description, /notifies them with the description.*no separate message is needed/);
+	const brief = tool("TaskUpdate").promptGuidelines?.[0] ?? "";
+	assert.match(brief, /^When assigning a task to another agent, put the full brief in its description/);
+	assert.match(brief, /enough for it to start\. Do not send a separate team message about the same work\./);
+	assert.match(brief, /When handing off a task you own, update its description in the same TaskUpdate/);
+	assert.equal(tool("TaskCreate").promptGuidelines?.[1], brief, "identical text, so Pi lists it once");
 });
 
 test("TaskCreate and TaskUpdate normalize references and send only the supplied options", async () => {

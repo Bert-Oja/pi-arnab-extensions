@@ -51,7 +51,10 @@ open tasks you created, including delegated ones, use
   `status: "completed"`, `"cancelled"`, or `"all"` to search older work.
 
 Assignments, outcomes and dependency changes can notify an agent and wake an
-idle session. A prerequisite change notifies the assignee of the waiting task and
+idle session. An assignment notice includes the task's description when it is
+at most 4,000 characters; a longer one is named with its length and a pointer
+to `TaskGet`, never cut off. So put the brief in the description, not in a
+separate message. A prerequisite change notifies the assignee of the waiting task and
 the assignee of each open prerequisite, once each, and never the agent who made it. Notifications wait in the shared database until a recipient runs
 Worklist. See the [notification rules](src/notifications.ts) and the
 [design decision](../../docs/adr/0001-pi-worklist.md).
