@@ -76,3 +76,4 @@ feature in a separate extension that only this agent loaded.
 | 44 | 0 | 8,936 | all correct |
 | 45 | 0 | 9,108 | open tasks and holds correct; current files correct; left out four commits from earlier that day, all finished and pushed |
 | 46 | 0 | 10,128 | commits, open tasks and holds correct; changed files correct, but did not mention that the old trial package was deleted |
+| 47 (live version) | 0 | 11,576 | not checked before using tools |
