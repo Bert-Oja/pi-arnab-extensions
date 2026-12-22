@@ -317,7 +317,7 @@ describe("Discord client reload handoff", () => {
     };
     const messageHandler = client.listeners("messageCreate")[0];
     await messageHandler(incoming);
-    await vi.waitFor(() => expect(second.pi.sendUserMessage).toHaveBeenCalledWith("[<@user-1>]: after reload"));
+    await vi.waitFor(() => expect(second.pi.sendUserMessage).toHaveBeenCalledWith("[<@user-1>]: after reload", { deliverAs: "steer" }));
     expect(first.pi.sendUserMessage).not.toHaveBeenCalled();
 
     await second.emit("session_shutdown", { reason: "quit" });
@@ -392,7 +392,7 @@ describe("Discord client reload handoff", () => {
       react: vi.fn(async () => {}),
       reply: vi.fn(async () => {}),
     });
-    await vi.waitFor(() => expect(first.pi.sendUserMessage).toHaveBeenCalledWith("[<@user-1>]: pending prompt"));
+    await vi.waitFor(() => expect(first.pi.sendUserMessage).toHaveBeenCalledWith("[<@user-1>]: pending prompt", { deliverAs: "steer" }));
     await first.emit("session_shutdown", { reason: "reload" });
 
     const reloadSpecifier = "../index.js?pending-prompt-adoption";
@@ -898,7 +898,7 @@ describe("config refresh on reload", () => {
       displayNames: { "user-1": "Arnab" },
     }, "display-names");
     emitFrom(client, "user-1", "after reload");
-    await vi.waitFor(() => expect(second.pi.sendUserMessage).toHaveBeenCalledWith("[Arnab (<@user-1>)]: after reload"));
+    await vi.waitFor(() => expect(second.pi.sendUserMessage).toHaveBeenCalledWith("[Arnab (<@user-1>)]: after reload", { deliverAs: "steer" }));
     await second.emit("session_shutdown", { reason: "quit" });
   });
 
@@ -911,7 +911,7 @@ describe("config refresh on reload", () => {
     // The adopted client is untouched and still serves the same channel.
     expect(client.destroy).not.toHaveBeenCalled();
     emitFrom(client, "user-1", "still routed");
-    await vi.waitFor(() => expect(second.pi.sendUserMessage).toHaveBeenCalledWith("[<@user-1>]: still routed"));
+    await vi.waitFor(() => expect(second.pi.sendUserMessage).toHaveBeenCalledWith("[<@user-1>]: still routed", { deliverAs: "steer" }));
     await second.emit("session_shutdown", { reason: "quit" });
   });
 
@@ -924,7 +924,7 @@ describe("config refresh on reload", () => {
     });
     const { client, second } = await reloadInto(new Error("disk unavailable"), "failure");
     emitFrom(client, "user-1", "hello");
-    await vi.waitFor(() => expect(second.pi.sendUserMessage).toHaveBeenCalledWith("[Original (<@user-1>)]: hello"));
+    await vi.waitFor(() => expect(second.pi.sendUserMessage).toHaveBeenCalledWith("[Original (<@user-1>)]: hello", { deliverAs: "steer" }));
     await second.emit("session_shutdown", { reason: "quit" });
   });
 });

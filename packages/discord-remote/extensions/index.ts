@@ -125,6 +125,13 @@ interface GatewayHandoff {
   detachTransport: () => void;
 }
 
+/** A Discord message waiting for Pi to accept prompts. */
+interface HeldMessage {
+  text: string;
+  channelId: string;
+  userId: string;
+}
+
 interface ReloadBridge {
   client: Client;
   config: Config;
@@ -142,6 +149,7 @@ interface ReloadBridge {
   pendingReplyChannelId?: string | null;
   pendingReplyUserId?: string | null;
   injectedQueue?: string[];
+  heldMessages?: HeldMessage[];
 }
 
 interface ImageSendResult {
@@ -216,6 +224,12 @@ export default function (pi: ExtensionAPI) {
   // Raw texts of prompts we injected from Discord, awaiting their message_end.
   // Used to keep echo from bouncing Discord-originated messages back to Discord.
   const injectedQueue: string[] = [];
+  // Discord messages Pi would reject right now, in the order they arrived. Pi
+  // rejects prompts during a manual compaction without telling the extension.
+  const heldMessages: HeldMessage[] = [];
+  let heldTimer: ReturnType<typeof setTimeout> | null = null;
+  let manualCompaction = false;
+  const HELD_RETRY_MS = 50;
 
   // Visual turn boundary in the channel. Unicode box-drawing horizontal line —
   // renders as a line unconditionally, unlike '---' which depends on Discord's
@@ -1119,10 +1133,7 @@ export default function (pi: ExtensionAPI) {
         runtime.activeChannelId ?? mirrorTargetChannelId() ?? undefined,
       );
     }
-    if (reloadPending) {
-      reloadPending = false;
-      requestDiscordReload();
-    }
+    deliverWhenReady();
   });
 
   // ── Compaction lifecycle notifications ────────────────────────────────
@@ -1133,6 +1144,7 @@ export default function (pi: ExtensionAPI) {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pi.on("session_before_compact", async (event: any) => {
+    manualCompaction = event?.reason === "manual";
     const reason =
       event?.reason === "manual"
         ? "manual /compact"
@@ -1144,6 +1156,8 @@ export default function (pi: ExtensionAPI) {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pi.on("session_compact", async (event: any) => {
+    manualCompaction = false;
+    deliverWhenReady();
     const tokensBefore = event?.compactionEntry?.tokensBefore;
     const suffix =
       typeof tokensBefore === "number" && tokensBefore > 0
@@ -1154,6 +1168,8 @@ export default function (pi: ExtensionAPI) {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pi.on("session_compact_failed", async (event: any) => {
+    manualCompaction = false;
+    deliverWhenReady();
     if (event?.aborted) {
       await sendActivityStatus("🛑 Compaction cancelled.");
       return;
@@ -1206,6 +1222,8 @@ export default function (pi: ExtensionAPI) {
         pendingReplyChannelId = preserved.pendingReplyChannelId ?? null;
         pendingReplyUserId = preserved.pendingReplyUserId ?? null;
         injectedQueue.splice(0, injectedQueue.length, ...(preserved.injectedQueue ?? []));
+        heldMessages.push(...(preserved.heldMessages ?? []));
+        deliverWhenReady();
         if (preserved.activityState) {
           subagentsAvailable = preserved.activityState.subagentsAvailable;
           runningSubagents.clear();
@@ -1488,8 +1506,9 @@ export default function (pi: ExtensionAPI) {
         return pi.getThinkingLevel();
       },
       requestReload: () => {
-        if (agentBusy) {
+        if (agentBusy || piRejectsPrompts()) {
           reloadPending = true;
+          deliverWhenReady();
           return "queued";
         }
         requestDiscordReload();
@@ -1570,17 +1589,47 @@ export default function (pi: ExtensionAPI) {
         await message.react("⏳").catch(() => {});
       }
 
-      pendingReplyChannelId = message.channelId;
-      pendingReplyUserId = message.author.id;
-      injectedQueue.push(injected);
-      pi.sendUserMessage(injected);
+      heldMessages.push({ text: injected, channelId: message.channelId, userId: message.author.id });
+      deliverWhenReady();
     };
+  }
+
+  function piRejectsPrompts(): boolean {
+    return manualCompaction || (!agentBusy && controlCtx?.isIdle?.() === false);
+  }
+
+  /** Delivers held messages, or else a queued reload, once Pi accepts them. Pi is still compacting while it emits session_compact. */
+  function deliverWhenReady(): void {
+    if (heldTimer || (!heldMessages.length && !reloadPending)) return;
+    if (piRejectsPrompts()) {
+      heldTimer = setTimeout(() => {
+        heldTimer = null;
+        deliverWhenReady();
+      }, HELD_RETRY_MS);
+      heldTimer.unref?.();
+      return;
+    }
+    if (heldMessages.length) {
+      // A queued reload waits for these: agent_settled starts it.
+      for (const { text, channelId, userId } of heldMessages.splice(0)) {
+        pendingReplyChannelId = channelId;
+        pendingReplyUserId = userId;
+        injectedQueue.push(text);
+        // "steer" starts a turn when the agent is idle, and joins one that has just started.
+        pi.sendUserMessage(text, { deliverAs: "steer" });
+      }
+    } else if (!agentBusy) {
+      reloadPending = false;
+      requestDiscordReload();
+    }
   }
 
   // ── Session cleanup ───────────────────────────────────────────────────────
 
   pi.on("session_shutdown", async (event: any) => {
     lifecycleEpoch++;
+    if (heldTimer) clearTimeout(heldTimer);
+    heldTimer = null;
     // Do not transfer a half-completed login/channel setup or reconnect.
     // The old runtime remains fully attached while this transition settles,
     // then the bridge captures its final state.
@@ -1642,6 +1691,7 @@ export default function (pi: ExtensionAPI) {
             pendingReplyChannelId,
             pendingReplyUserId,
             injectedQueue: [...injectedQueue],
+            heldMessages: heldMessages.splice(0),
           });
         }
         client = null;

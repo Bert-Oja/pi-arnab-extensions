@@ -103,6 +103,9 @@ finishes before the agent reads your message. Aborting mid-tool (discord_agent's
 The busy flag is released on `agent_settled` (not `agent_end`), so messages
 arriving between sub-runs steer correctly instead of being rejected.
 
+Messages sent during a manual compaction are held and delivered in order when it
+ends, whatever `steer` is set to.
+
 | Config key | Type | Default | Description |
 |------------|------|---------|-------------|
 | `steer` | boolean | `false` | Inject Discord messages received mid-turn into the running turn |

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 
@@ -196,7 +199,7 @@ describe("Discord control messages", () => {
     expect(replyText(unknown)).toMatch(/Unknown command/);
     expect(harness.pi.sendUserMessage).not.toHaveBeenCalled();
     await send(client, "hello there", undefined, false);
-    await vi.waitFor(() => expect(harness.pi.sendUserMessage).toHaveBeenCalledWith("[<@user-1>]: hello there"));
+    await vi.waitFor(() => expect(harness.pi.sendUserMessage).toHaveBeenCalledWith("[<@user-1>]: hello there", { deliverAs: "steer" }));
   });
 
   it("sets model and thinking through Pi's session APIs", async () => {
@@ -280,5 +283,89 @@ describe("Discord control messages", () => {
     expect(replyText(denied)).toContain("not on the allow-list");
     expect(ctx.abort).not.toHaveBeenCalled();
     vi.mocked(loadEffectiveConfig).mockResolvedValue({ token: "test-token", guildId: "guild-1", echo: false });
+  });
+});
+
+describe("messages sent during /compact", () => {
+  const steer = { deliverAs: "steer" };
+
+  it.each([
+    ["session_compact", { reason: "manual" }],
+    ["session_compact_failed", { reason: "manual", aborted: true }],
+  ])("are held until Pi accepts prompts after %s, before a queued reload", async (end, event) => {
+    const harness = createHarness();
+    let idle = true;
+    const { client, ctx } = await connect(harness, makeCtx({ isIdle: () => idle }));
+    idle = false;
+    await harness.emit("session_before_compact", { reason: "manual" }, ctx);
+    await send(client, "one", "user-1", false);
+    await send(client, "two", "user-2", false);
+    expect(replyText(await send(client, "!reload"))).toMatch(/reload/i);
+    // Pi is still compacting while it emits the event.
+    await harness.emit(end, event, ctx);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(harness.pi.sendUserMessage).not.toHaveBeenCalled();
+    idle = true;
+    await vi.waitFor(() => expect(harness.pi.sendUserMessage.mock.calls).toEqual([["[<@user-1>]: one", steer], ["[<@user-2>]: two", steer]]));
+    await harness.emit("agent_start", {}, ctx);
+    await harness.emit("agent_settled", {}, ctx);
+    expect(harness.pi.sendUserMessage).toHaveBeenLastCalledWith("/discord-reload", { expandPromptTemplates: true });
+    await harness.emit("session_shutdown", { reason: "quit" });
+  });
+
+  it("survive a reload that happens before they are delivered", async () => {
+    const first = createHarness();
+    const { client } = await connect(first, makeCtx({ isIdle: () => false }));
+    await send(client, "keep me", "user-1", false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await first.emit("session_shutdown", { reason: "reload" });
+    const second = createHarness();
+    await second.emit("session_start", { reason: "reload" }, makeCtx({ isIdle: () => true }));
+    await vi.waitFor(() => expect(second.pi.sendUserMessage.mock.calls).toEqual([["[<@user-1>]: keep me", steer]]));
+    expect(first.pi.sendUserMessage).not.toHaveBeenCalled();
+    await second.emit("session_shutdown", { reason: "quit" });
+  });
+
+  // Set PI_DIR to a pi-coding-agent package to test another Pi version.
+  it("reach the model after Pi's own compaction", async () => {
+    const pi: typeof import("@earendil-works/pi-coding-agent") = await import(process.env.PI_DIR ? `${process.env.PI_DIR}/dist/index.js` : "@earendil-works/pi-coding-agent");
+    const dir = mkdtempSync(join(tmpdir(), "discord-compact-"));
+    const settingsManager = pi.SettingsManager.inMemory({ compaction: { enabled: true, reserveTokens: 1000, keepRecentTokens: 1 } });
+    const resourceLoader = new pi.DefaultResourceLoader({
+      cwd: dir, agentDir: dir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+      extensionFactories: [registerExtension as never],
+    });
+    await resourceLoader.reload();
+    const sessionManager = pi.SessionManager.inMemory(dir);
+    for (const content of ["a", "b"]) sessionManager.appendMessage({ role: "user", content: content.repeat(200), timestamp: 1 });
+    const modelRuntime = await pi.ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: null } as never);
+    await modelRuntime.setRuntimeApiKey("anthropic", "test");
+    const model = { id: "test", name: "test", provider: "anthropic", api: "anthropic-messages", baseUrl: "http://127.0.0.1:1", reasoning: false, input: ["text"], contextWindow: 100_000, maxTokens: 1000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+    const { session } = await pi.createAgentSession({ cwd: dir, agentDir: dir, model: model as never, settingsManager, resourceLoader, sessionManager, modelRuntime });
+    const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    const reply = { role: "assistant", content: [{ type: "text", text: "Done." }], api: "anthropic-messages", provider: "anthropic", model: "test", usage, stopReason: "stop", timestamp: 1 };
+    let finishSummary: (() => void) | undefined;
+    session.agent.streamFunction = (() => {
+      const wait = finishSummary ? Promise.resolve() : new Promise<void>((resolve) => { finishSummary = resolve; });
+      return { result: async () => (await wait, reply), async *[Symbol.asyncIterator]() { await wait; yield { type: "done", reason: "stop", message: reply }; } };
+    }) as never;
+    try {
+      await session.bindExtensions({ mode: "rpc" } as never);
+      await session.prompt("/discord start");
+      const done = session.compact();
+      await vi.waitFor(() => expect(finishSummary).toBeDefined());
+      await send(discord.instances[discord.instances.length - 1], "hello", "user-1", false);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      finishSummary!();
+      await done;
+      await vi.waitFor(() => {
+        expect(JSON.stringify(sessionManager.getBranch().filter((entry) => entry.type === "message"))).toContain("[<@user-1>]: hello");
+        expect(session.isIdle).toBe(true);
+      });
+    } finally {
+      await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" } as never);
+      session.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
