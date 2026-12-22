@@ -16,10 +16,13 @@ loading time, not tokens.
   restore the agent's tools), and extension records such as a team registration
 
 Everything else goes into a compressed archive as text. Images there are replaced by
-`[image removed: <path>]`, so keep the original image files if they matter.
+`[image removed: <path>]`. If that file is gone or no longer holds the same image, the
+script saves the image beside the archive, in `<name>.images/`. Keep the other image
+files if they matter.
 
 The live session loses its older history: `/tree` can't go back past the trim, and Pi's
-cost totals and any count of compactions start over.
+cost totals and any count of compactions start over. A usage report that reads session
+files must read the archives too, or it will miss everything from before the trim.
 
 ## Use it
 

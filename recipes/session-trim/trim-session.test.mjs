@@ -51,8 +51,24 @@ test("keeps what Pi and extensions need, and archives the rest without images", 
 	assert.equal(kept.at(-1).message.content[1].type, "image");
 	const archive = gunzipSync(readFileSync(result.files.archive)).toString();
 	assert.equal(read(archive).length, read(original).length);
-	assert.match(archive, /\[image removed: \/pictures\/one\.png\]/);
+	assert.match(archive, /\[image removed: \/pictures\/one\.png, saved as /);
 	assert.doesNotMatch(archive, /QUJDQUJD/);
+});
+
+test("saves an image only if its file is missing or changed", async () => {
+	const { file, cwd, out } = session();
+	const bytes = Buffer.from("QUJD".repeat(50_000), "base64");
+	const withPath = (path) => writeFileSync(file, readFileSync(file, "utf8").replace(/"path":"[^"]*"/, `"path":"${path}"`));
+	// The newest image in the test session has no source file, so it is always saved.
+	withPath("one.png");
+	writeFileSync(join(cwd, "one.png"), bytes);
+	const same = await trim(file, { out, piDir });
+	assert.match(gunzipSync(readFileSync(same.files.archive)).toString(), /\[image removed: one\.png\]/);
+	writeFileSync(join(cwd, "one.png"), "overwritten");
+	const changed = await trim(file, { out: `${out}-changed`, piDir });
+	assert.match(gunzipSync(readFileSync(changed.files.archive)).toString(), /\[image removed: one\.png, saved as [^\]]*\.images\/\w{16}\.png\]/);
+	const [name] = readdirSync(changed.files.images);
+	assert.deepEqual(readFileSync(join(changed.files.images, name)), bytes);
 });
 
 test("--replace swaps the file and keeps the original; trimming again changes nothing more", async () => {

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Trim a Pi session file to what the agent needs to continue. See README.md.
-import { createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, writeSync, closeSync, fsyncSync, createWriteStream } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, writeFileSync, writeSync, closeSync, fsyncSync, createWriteStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { createGunzip, createGzip } from "node:zlib";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { basename, join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -14,6 +15,7 @@ const USAGE = `Usage: trim-session.mjs <session.jsonl> --out <dir> [--replace] [
 Writes to <dir>, never changing the session file:
   <name>.jsonl            the trimmed session
   <name>.archive.jsonl.gz the whole session as text, with images replaced by their paths
+  <name>.images/          images whose file is missing or no longer the same
 
 --replace  also puts the trimmed session in place of the original, and moves the
            original to <dir>/<name>.original.jsonl. Close the session first.
@@ -50,14 +52,34 @@ export function plan(entries) {
 	return keep;
 }
 
-function withoutImages(value, path, count) {
-	if (Array.isArray(value)) return value.map((item) => withoutImages(item, path, count));
+function withoutImages(value, describe) {
+	if (Array.isArray(value)) return value.map((item) => withoutImages(item, describe));
 	if (!value || typeof value !== "object") return value;
-	if (value.type === "image" && typeof (value.data ?? value.source?.data) === "string") {
+	const data = value.type === "image" ? (value.data ?? value.source?.data) : undefined;
+	if (typeof data === "string") return { type: "text", text: `[image removed: ${describe(Buffer.from(data, "base64"), value.mimeType ?? value.source?.media_type)}]` };
+	return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutImages(item, describe)]));
+}
+
+/** Saves an image unless the file it was read from still holds the same bytes. */
+function imageKeeper(cwd, dir) {
+	const count = { images: 0, saved: 0 };
+	const describe = (path) => (bytes, mimeType) => {
 		count.images++;
-		return { type: "text", text: `[image removed: ${path ?? "source unknown"}]` };
-	}
-	return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutImages(item, path, count)]));
+		const file = path && resolve(cwd, path.replace(/^@/, "").replace(/^~(?=\/)/, homedir()));
+		try {
+			if (file && readFileSync(file).equals(bytes)) return path;
+		} catch {
+			// Missing or unreadable: save the copy.
+		}
+		const name = `${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}.${/^image\/(\w+)/.exec(mimeType ?? "")?.[1] ?? "bin"}`;
+		if (!existsSync(join(dir, name))) {
+			mkdirSync(dir, { recursive: true, mode: 0o700 });
+			writeFileSync(join(dir, name), bytes, { mode: 0o600 });
+			count.saved++;
+		}
+		return `${path ?? "source unknown"}, saved as ${basename(dir)}/${name}`;
+	};
+	return { count, describe };
 }
 
 async function loadPi(dir) {
@@ -151,10 +173,10 @@ export async function trim(source, { out, replace = false, piDir } = {}) {
 	const keep = plan(index);
 
 	mkdirSync(out, { recursive: true, mode: 0o700 });
-	const files = { trimmed: join(out, `${name}.jsonl`), archive: join(out, `${name}.archive.jsonl.gz`), original: join(out, `${name}.original.jsonl`) };
+	const files = { trimmed: join(out, `${name}.jsonl`), archive: join(out, `${name}.archive.jsonl.gz`), original: join(out, `${name}.original.jsonl`), images: join(out, `${name}.images`) };
 	for (const path of Object.values(files)) if (existsSync(path)) fail(`${path} already exists.`);
 
-	const count = { images: 0 };
+	const { count, describe } = imageKeeper(header.cwd, files.images);
 	const trimmed = openSync(files.trimmed, "wx", 0o600);
 	const gzip = createGzip();
 	const archive = gzip.pipe(createWriteStream(files.archive, { flags: "wx", mode: 0o600 }));
@@ -163,7 +185,7 @@ export async function trim(source, { out, replace = false, piDir } = {}) {
 		const parentId = keep.get(entry.id);
 		if (entry.type === "session") writeSync(trimmed, `${line}\n`);
 		else if (parentId !== undefined) writeSync(trimmed, `${parentId === entry.parentId ? line : JSON.stringify({ ...entry, parentId })}\n`);
-		const text = line.includes('"image"') ? JSON.stringify(withoutImages(entry, imagePaths.get(entry.message?.toolCallId), count)) : line;
+		const text = line.includes('"image"') ? JSON.stringify(withoutImages(entry, describe(imagePaths.get(entry.message?.toolCallId)))) : line;
 		if (!gzip.write(`${text}\n`)) await once(gzip, "drain");
 	}
 	fsyncSync(trimmed);
@@ -197,8 +219,8 @@ export async function trim(source, { out, replace = false, piDir } = {}) {
 		messages: pi.buildSessionContext(result.entries).messages.length,
 		entries: { before: index.length + 1, after: keep.size + 1 },
 		bytes: { before: before.size, after: statSync(replace ? source : files.trimmed).size, archive: statSync(files.archive).size },
-		imagesRemovedFromArchive: count.images,
-		files: replace ? { session: source, archive: files.archive, original: files.original } : { trimmed: files.trimmed, archive: files.archive },
+		images: { removedFromArchive: count.images, savedBesideIt: count.saved },
+		files: replace ? { session: source, archive: files.archive, original: files.original, ...(count.saved ? { images: files.images } : {}) } : { trimmed: files.trimmed, archive: files.archive, ...(count.saved ? { images: files.images } : {}) },
 	};
 }
 
