@@ -222,7 +222,8 @@ aside { grid-column:1; grid-row:2 / -1; background:var(--panel); border-right:1p
 
 /* main chat */
 main > :nth-child(1) { grid-row:1; } main > :nth-child(2) { grid-row:2; } main > :nth-child(3) { grid-row:3; }
-main { grid-column:2; grid-row:4; display:grid; grid-template-rows:minmax(0,1fr) auto auto; min-width:0; min-height:0; position:relative; }
+/* One column that may shrink: an implicit `auto` column would grow to the widest unbreakable line (a long quote title) and widen the page on a phone. */
+main { grid-column:2; grid-row:4; display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto auto; min-width:0; min-height:0; position:relative; }
 /* The agent bar and the (narrow-screen) tabs span the chat and the board. */
 .agentbar { grid-column:2 / -1; grid-row:2; min-width:0; }
 .statuswrap { min-width:0; }
@@ -460,7 +461,7 @@ body:has(.mermaid-dialog[open]) .feed { overflow:hidden; }
 .btn:hover { border-color:var(--accent); }
 .btn.pri { background:var(--flag); color:#1a1006; border-color:var(--flag); font-weight:700; }
 .cleared-note { margin-top:6px; font-size:12px; color:var(--ok); }
-.quote { border-left:3px solid var(--mark); background:rgba(192,132,252,.1); padding:4px 10px; border-radius:0 8px 8px 0; margin-bottom:6px; font-size:13px; color:var(--muted); cursor:pointer; }
+.quote { border-left:3px solid var(--mark); background:rgba(192,132,252,.1); padding:4px 10px; overflow-wrap:anywhere; border-radius:0 8px 8px 0; margin-bottom:6px; font-size:13px; color:var(--muted); cursor:pointer; }
 .quote b { color:var(--mark); }
 .body.collapsed { max-height:190px; overflow:hidden; position:relative; }
 .body.collapsed::after { content:""; position:absolute; left:0; right:0; bottom:0; height:56px; background:linear-gradient(transparent,var(--panel)); pointer-events:none; }
@@ -470,9 +471,9 @@ figcaption { font-size:13px; color:var(--muted); margin-top:4px; }
 .lightbox { position:fixed; inset:0; background:rgba(0,0,0,.85); display:flex; align-items:center; justify-content:center; z-index:100; cursor:zoom-out; padding:16px; }
 .lightbox img { max-width:100%; max-height:100%; border-radius:6px; background:var(--code); }
 
-.composer { border-top:1px solid var(--line); background:var(--panel); padding:10px 20px 6px; display:grid; gap:8px; position:relative; }
-.qchip { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; background:rgba(192,132,252,.12); border:1px solid #5b3f7a; border-radius:8px; padding:4px 10px; color:var(--muted); }
-.qchip b { color:var(--mark); } .qchip .ttl { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:0 1 auto; }
+.composer { border-top:1px solid var(--line); background:var(--panel); padding:10px 20px 6px; display:grid; grid-template-columns:minmax(0,1fr); gap:8px; position:relative; }
+.qchip { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0; font-size:13px; background:rgba(192,132,252,.12); border:1px solid #5b3f7a; border-radius:8px; padding:4px 10px; color:var(--muted); }
+.qchip b { color:var(--mark); } .qchip .ttl { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:4em; flex:1 1 0; }
 .qchip label { font-size:12px; display:inline-flex; align-items:center; gap:4px; margin-left:auto; cursor:pointer; }
 .qchip .x { cursor:pointer; padding:0 4px; }
 .qchip label + .x { margin-left:0; } .qchip .ttl + .x { margin-left:auto; }
