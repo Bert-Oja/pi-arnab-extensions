@@ -1,7 +1,7 @@
 # ADR 0002: Leave file lists out of compaction summaries
 
-**Status:** Proposed, 2026-12-22. Direction chosen; not yet built. A trial on one
-agent decides whether it is accepted. Checked against Pi 1.11.0.
+**Status:** On trial, 2026-12-22. Built and approved for one agent; the trial
+decides whether it is accepted. Checked against Pi 1.11.0.
 
 ## Context
 
@@ -131,7 +131,9 @@ an exact record of the latest work, but not of earlier work.
 
 ## Decision
 
-Use **B**, in a small extension that is off by default. If the trial shows that
+Use **B**, in a small extension,
+[`pi-compact-no-file-lists`](../../packages/pi-compact-no-file-lists/README.md),
+that is not loaded by default. If the trial shows that
 agents lose track of files, move to **C** first, then **A**.
 
 The extension handles Pi's `session_before_compact` event. It:
@@ -143,11 +145,11 @@ The extension handles Pi's `session_before_compact` event. It:
 Pi then writes the summary as usual, with the same model and prompt.
 
 Pi documents the event but not that handlers may change `preparation`. It works
-because Pi passes the same object on to its summarizer. We checked this by running
-Pi 1.11.0's compaction code with a stand-in for the model, both between turns and
-in the middle of one: no lists were added, and the written text was kept. The
-extension needs a test that does the same, so that a Pi update that breaks this
-fails the test. If it does break, Pi's lists come back; no conversation is lost.
+because Pi passes the same object on to its summarizer. The extension's tests run
+Pi's own compaction, manual and automatic, between turns and in the middle of one,
+with a stand-in for the model. They can be run against a new Pi version before
+updating. If an update does break this, Pi's lists come back; no conversation is
+lost.
 
 ## Consequences
 
