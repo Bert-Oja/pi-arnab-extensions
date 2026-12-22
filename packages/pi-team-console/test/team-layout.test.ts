@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { parseAccess } from "../src/access.ts";
 import type { HubToBrowser } from "../src/protocol.ts";
-import { loadTeamLayout, parseTeamLayout, projectTeamLayout } from "../src/team-layout.ts";
+import { layoutReportsTo, loadTeamLayout, parseTeamLayout, projectTeamLayout } from "../src/team-layout.ts";
 import { KEY, KEY2, agentsMsg, fixture, login, openBrowser } from "./helpers.ts";
 
 const LEAD_ID = "c1000000-0000-4000-8000-000000000001";
@@ -56,6 +56,17 @@ test("explicit assignments override earlier tag groups; overlapping tags do not 
 	assert.deepEqual(projectTeamLayout(layout, [member, { ...lead, muted: true }]), [
 		{ id: "operations", label: "Operations", memberKeys: ["member", "lead"] },
 	]);
+});
+
+test("reporting lines follow group leads and tag rules, and need the lead to be listed", () => {
+	const member = { registryId: MEMBER_ID, teams: ["dev"] };
+	const lead = { registryId: LEAD_ID, teams: [] };
+	const peer = { registryId: PEER_ID, teams: ["dev"] };
+	const layout = parseTeamLayout(KNOWN_GROUPS)!;
+	assert.deepEqual(layoutReportsTo(layout, [member, lead, peer]), new Map([[MEMBER_ID, LEAD_ID]]), "a group without a lead has no lines");
+	assert.equal(layoutReportsTo(layout, [member, peer]).size, 0);
+	const tagged = parseTeamLayout({ groups: [{ id: "development", label: "Development", lead: LEAD_ID, includeTeam: "dev" }] })!;
+	assert.deepEqual(layoutReportsTo(tagged, [member, lead, peer]), new Map([[MEMBER_ID, LEAD_ID], [PEER_ID, LEAD_ID]]));
 });
 
 test("the optional layout reader bounds file size and tolerates only a missing file", async () => {

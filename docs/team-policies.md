@@ -52,7 +52,8 @@ notice; the notice gives its length and asks the agent to read it with
 ## Message the smallest audience that can act
 
 Use `team_search_agents` to find a particular teammate, or `team_list_agents`
-to browse the roster. Use `team_send_message` for
+to browse the roster. Both show who an agent leads or reports to if you set
+group leads in the Console layout. Use `team_send_message` for
 one recipient and `team_reply` to answer the sender in the same thread. Use
 `team_broadcast` for an explicit group; name the teams or agents involved
 instead of using `all: true` out of habit. Messages can interrupt a busy agent

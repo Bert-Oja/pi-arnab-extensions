@@ -63,9 +63,12 @@ images, sessions) under `state/` in the same directory, mode 0700/0600.
 
 Use the [browser layout editor](#edit-the-shared-layout-in-the-browser) or create
 `team-layout.json` next to `config.json` in the Console config directory.
-This is a **display layout**, not a reporting structure: it does not change
-team tags, permissions, or any `team-*` tool. Without the file (or with an
-empty `groups` list), the sidebar stays flat.
+A group's `lead` also sets the hierarchy agents see: `team_search_agents`,
+`team_list_agents` and `team_get_self` show the lead's group members as `leads`,
+and the lead as each member's `reports_to`. Leave out `lead` for a group that is
+only for sidebar order. The layout does not change team tags, permissions, or
+task ownership. Without the file (or with an empty `groups` list), the sidebar
+stays flat and agents see no hierarchy.
 
 ```json
 {

@@ -9,7 +9,8 @@ import { sendNativeNotification } from "pi-durable-inbox";
 
 import { TEAM_COMMANDS } from "./commands.ts";
 import { agentsInTeams, resolveAudience } from "./audience.ts";
-import { readConsoleAliases } from "./console-alias.ts";
+import { readConsoleAliases, readConsoleTeam } from "./console-alias.ts";
+import { hierarchyFields } from "./hierarchy.ts";
 import { IDENTITY_CHANGED_EVENT, RESOLVE_IDENTITY_EVENT, resolveIdentities, type ResolveIdentityRequest } from "./identity-events.ts";
 import { InboxDelivery, resolveTeamSender } from "./inbox-delivery.ts";
 import { isTeamMessageId, parseInlineMessageId, teamSenderLabel } from "./message-format.ts";
@@ -104,6 +105,8 @@ function messageResult(message: TeamMessage, fromName?: string, fromAlias?: stri
 function modelReference(model: ExtensionContext["model"]): string | undefined {
 	return model ? `${model.provider}/${model.id}` : undefined;
 }
+
+const HIERARCHY_NOTE = "`leads` and `reports_to` show the hierarchy the user set in the Console, when available. They do not grant permissions or change who owns a task.";
 
 export default function teamExtension(pi: ExtensionAPI) {
 	const store = new TeamStore(process.env.PI_TEAM_DIR ?? join(homedir(), ".pi", "agentic-team"));
@@ -506,12 +509,15 @@ export default function teamExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "team_get_self",
 		label: "Get team identity",
-		description: "Return this agent's team registration, instance identity, and liveness.",
+		description: `Return this agent's team registration, instance identity, and liveness. ${HIERARCHY_NOTE}`,
 		parameters: Type.Object({}),
-		async execute() {
+		async execute(_toolCallId, _params, signal) {
 			const registration = await withLiveness(await store.getAgent(requireSelf()));
+			const active = await store.listAgents();
+			const { aliases, reportsTo } = await readConsoleTeam(store.root, active, signal);
 			return toolResult({
 				...agentSummary(registration),
+				...hierarchyFields(active, aliases, reportsTo).get(registration.agent_id),
 				instance_id: registration.instance_id,
 				responsibilities_revision: registration.responsibilities_revision,
 			});
@@ -521,7 +527,7 @@ export default function teamExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "team_search_agents",
 		label: "Search team agents",
-		description: "Find active team registrations by a case-insensitive JavaScript regular expression, tested separately against the registered name, Console alias when available, and agent UUID. Users can edit aliases in the Console, and aliases may change more often than registered names. Use | to search for alternatives. Returns matching fields, team tags when present, and UUIDs for addressing. A match for the calling agent includes is_self: true. Use team_list_agents instead for roster, liveness, model, or inactive/archived details.",
+		description: `Find active team registrations by a case-insensitive JavaScript regular expression, tested separately against the registered name, Console alias when available, and agent UUID. Users can edit aliases in the Console, and aliases may change more often than registered names. Use | to search for alternatives. Returns matching fields, team tags when present, and UUIDs for addressing. A match for the calling agent includes is_self: true. Use team_list_agents instead for roster, liveness, model, or inactive/archived details. ${HIERARCHY_NOTE}`,
 		promptSnippet: "Find teammates and their UUIDs by regex on name, Console alias, or UUID",
 		promptGuidelines: ["Prefer team_search_agents for targeted lookup. If results are ambiguous, refine the pattern rather than guessing a recipient."],
 		executionMode: "sequential",
@@ -531,14 +537,19 @@ export default function teamExtension(pi: ExtensionAPI) {
 		}),
 		async execute(_toolCallId, params, signal) {
 			const roster = await store.listAgents();
-			const aliases = await readConsoleAliases(store.root, roster, signal);
+			const { aliases, reportsTo } = await readConsoleTeam(store.root, roster, signal);
+			const hierarchy = hierarchyFields(roster, aliases, reportsTo);
 			const result = await searchAgents(roster.map((agent) => {
 				const alias = aliases.get(agent.agent_id);
 				return alias ? { ...agent, alias } : agent;
 			}), params.pattern, params.limit, signal);
 			return toolResult({
 				...result,
-				agents: result.agents.map((agent) => agent.agent_id === selfAgentId ? { ...agent, is_self: true } : agent),
+				agents: result.agents.map((agent) => ({
+					...agent,
+					...hierarchy.get(agent.agent_id),
+					...(agent.agent_id === selfAgentId ? { is_self: true } : {}),
+				})),
 			});
 		},
 	});
@@ -546,7 +557,7 @@ export default function teamExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "team_list_agents",
 		label: "List team agents",
-		description: "Browse the team roster, mark this session's entry, and distinguish live, stale, inactive, and archived entries. Includes Console aliases when available and reported provider/model-id for live agents. Optionally list only the members of the given teams (any of them). Use team_search_agents for finding particular agents by name, alias, or UUID.",
+		description: `Browse the team roster, mark this session's entry, and distinguish live, stale, inactive, and archived entries. Includes Console aliases when available and reported provider/model-id for live agents. Optionally list only the members of the given teams (any of them). Use team_search_agents for finding particular agents by name, alias, or UUID. ${HIERARCHY_NOTE}`,
 		promptSnippet: "Browse the team roster, optionally by team, including liveness and model information",
 		parameters: Type.Object({
 			teams: Type.Optional(Type.Array(Type.String({ description: "Team slug" }), {
@@ -558,10 +569,12 @@ export default function teamExtension(pi: ExtensionAPI) {
 		async execute(_toolCallId, params, signal) {
 			const everyone = await store.listAgents(params.include_inactive ?? false, params.include_archived ?? false);
 			const agents = params.teams === undefined ? everyone : agentsInTeams(everyone, params.teams);
-			const [roster, aliases] = await Promise.all([
+			// Look up everyone: a team filter can leave out an agent's lead or the agents it leads.
+			const [roster, { aliases, reportsTo }] = await Promise.all([
 				Promise.all(agents.map(withLiveness)),
-				readConsoleAliases(store.root, agents.filter((agent) => agent.status !== "deleted"), signal),
+				readConsoleTeam(store.root, everyone.filter((agent) => agent.status !== "deleted"), signal),
 			]);
+			const hierarchy = hierarchyFields(everyone.filter((agent) => agent.status === "active"), aliases, reportsTo);
 			return toolResult({
 				agents: roster.map((agent) => {
 					const alias = aliases.get(agent.agent_id);
@@ -569,6 +582,7 @@ export default function teamExtension(pi: ExtensionAPI) {
 						...agentSummary(agent),
 						...(alias ? { alias } : {}),
 						...(agent.live && agent.model ? { model: agent.model } : {}),
+						...hierarchy.get(agent.agent_id),
 					};
 				}),
 			});

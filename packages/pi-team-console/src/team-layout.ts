@@ -170,3 +170,10 @@ export function projectTeamLayout(layout: TeamLayout, agents: readonly LayoutAge
 		return [{ id: group.id, label: group.label, memberKeys: members.map((member) => member.key), ...(leadKey ? { leadKey } : {}) }];
 	});
 }
+
+/** Each grouped agent's direct lead, as registry UUIDs. Groups without a listed lead contribute nothing. */
+export function layoutReportsTo(layout: TeamLayout, agents: readonly { registryId: string; teams: readonly string[] }[]): Map<string, string> {
+	const groups = projectTeamLayout(layout, agents.map((agent) => ({ ...agent, key: agent.registryId, muted: false, connected: true })));
+	return new Map(groups.flatMap(({ leadKey, memberKeys }) => leadKey === undefined ? [] :
+		memberKeys.filter((key) => key !== leadKey).map((key): [string, string] => [key, leadKey])));
+}

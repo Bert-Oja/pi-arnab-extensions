@@ -18,6 +18,12 @@ export interface ConsoleAlias extends AliasIdentity {
 	alias: string;
 }
 
+/** The lead of the agent's Console layout group. Older hubs omit these entries; older clients ignore them. */
+export interface ConsoleReportingLine {
+	agent_id: string;
+	reports_to: string;
+}
+
 export function isAliasIdentity(value: unknown): value is AliasIdentity {
 	if (typeof value !== "object" || value === null || !("agent_id" in value) || !("session_id" in value)) return false;
 	return typeof value.agent_id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.agent_id) &&

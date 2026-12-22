@@ -9,7 +9,7 @@ import { basename, dirname, extname, join, normalize, resolve, sep } from "node:
 import { fileURLToPath } from "node:url";
 
 import { WebSocket, WebSocketServer } from "ws";
-import { isAliasIdentity, MAX_CONSOLE_ALIAS, TEAM_ALIAS_BATCH, TEAM_ALIAS_PATH, TEAM_ALIAS_REQUEST_BYTES, type ConsoleAlias } from "pi-agentic-team/src/console-alias-protocol.ts";
+import { isAliasIdentity, MAX_CONSOLE_ALIAS, TEAM_ALIAS_BATCH, TEAM_ALIAS_PATH, TEAM_ALIAS_REQUEST_BYTES, type ConsoleAlias, type ConsoleReportingLine } from "pi-agentic-team/src/console-alias-protocol.ts";
 
 import { atLeast, DEFAULT_EPHEMERAL, hasAgentAccessRules, levelFor, type AgentRef, type Level } from "../access.ts";
 import { LoginThrottle, SessionStore, SESSION_TTL_MS, verifyAgainstDummy, verifyPassword } from "../auth.ts";
@@ -17,7 +17,7 @@ import { ConfigError, DEFAULT_SESSION_CONTROLS, sessionProfiles, type ConsoleCon
 import { MAX_IMAGE_BYTES, sniffImage } from "../image.ts";
 import { isThinkingLevel, MAX_MODEL_FAVORITES, MAX_MODEL_OPTIONS, parseModelPreset, type ModelOption } from "../model-picker.ts";
 import { allowsModelSwitch, webModelArgs } from "../model-switch.ts";
-import { isLayoutAgentId, LayoutDraftError, loadTeamLayout, openTeamLayoutDraft, parseTeamLayout, projectTeamLayout, saveTeamLayoutDraft, type TeamLayout } from "../team-layout.ts";
+import { isLayoutAgentId, LayoutDraftError, layoutReportsTo, loadTeamLayout, openTeamLayoutDraft, parseTeamLayout, projectTeamLayout, saveTeamLayoutDraft, type TeamLayout } from "../team-layout.ts";
 import { isSubagentTool, MAX_SUBAGENT_MODELS, reportedModelRef, subagentModelText } from "../subagent-model.ts";
 import { MARK_DETAILS_MAX, MARK_TITLE_MAX, PROTOCOL_VERSION, STATUS_ITEMS_MAX, TASK_ITEMS_MAX, taskBreakdownFor, NOTE_BODY_MAX, TOOL_DETAIL_MAX, excerpt, isReloadBlocker } from "../protocol.ts";
 import type {
@@ -798,12 +798,16 @@ export class Hub {
 				return;
 			}
 			const aliases: ConsoleAlias[] = [];
+			const reportsTo: ConsoleReportingLine[] = [];
+			const leads = layoutReportsTo(this.teamLayout ?? [], [...this.registry.values()].filter((agent) => agent.status === "active"));
 			for (const { agent_id, session_id } of body.agents) {
 				if (this.registry.get(session_id)?.registryId !== agent_id) continue;
 				const alias = this.store.registeredAlias(session_id, agent_id);
 				if (alias && alias.length <= MAX_CONSOLE_ALIAS) aliases.push({ agent_id, session_id, alias });
+				const lead = leads.get(agent_id);
+				if (lead) reportsTo.push({ agent_id, reports_to: lead });
 			}
-			this.json(res, 200, { aliases }, { Connection: "close" });
+			this.json(res, 200, { aliases, reportsTo }, { Connection: "close" });
 		} catch {
 			if (!res.destroyed && !res.headersSent) this.json(res, 400, { error: "Invalid team alias request" }, { Connection: "close" });
 		} finally { clearTimeout(deadline); }

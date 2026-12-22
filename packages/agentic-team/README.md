@@ -154,6 +154,23 @@ compatible running hub, search still works on registered names and UUIDs, and
 the roster and inbox continue to work without aliases. `PI_TEAM_CONSOLE=off`
 skips alias lookup.
 
+`team_search_agents`, `team_list_agents` and `team_get_self` also show the
+hierarchy set by the group leads in the
+[Console layout](../pi-team-console/docs/configuration.md#optional-group-agents-in-the-sidebar):
+
+```json
+{
+  "leads": [{ "agent_id": "<uuid>", "name": "Test Engineer", "alias": "Release checks" }],
+  "reports_to": { "agent_id": "<uuid>", "name": "Build Steward" }
+}
+```
+
+`leads` lists the agents this one leads, and `reports_to` is its direct lead.
+`name` is the registered name; `alias` appears only if one is set. A field is
+omitted when it does not apply, and both are omitted without a compatible
+running hub. Layout edits show on the next call. The hierarchy does not grant
+permissions or change who owns a task, and only active agents are included.
+
 `team_list_agents` includes `model` (`provider/model-id`) for live agents that
 have reported it. Both the querying agent and the agents it wants model info for
 need the new extension. They can reload independently: older sessions keep

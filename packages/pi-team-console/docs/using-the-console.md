@@ -66,7 +66,8 @@ of the shared sidebar. On desktop, drag groups to reorder them or drag an agent
 to a different group. The move menus and group ordering buttons work on phones
 and with a keyboard.
 
-To set a lead, use the agent's **Set as lead** control in its group. The previous
+To set a lead, use the agent's **Set as lead** control in its group. Agents see
+the lead and the group's members as a reporting hierarchy in their team tools. The previous
 lead stays in the group as an ordinary member. Use **Remove lead** to leave the
 slot empty. Explicit placement overrides team-tag grouping; clearing that
 placement lets the existing tag rules choose the group again.

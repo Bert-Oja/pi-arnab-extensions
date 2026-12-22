@@ -44,6 +44,7 @@ test("Console aliases are optional sender and roster metadata; only a self searc
 		(await tools.get(name)!.execute("fixture", params, undefined, undefined, ctx)).details;
 	const socket = consoleAgentSocket(env.PI_TEAM_CONSOLE_DIR);
 	const aliases = new Map<string, { session: string; alias: string }>();
+	const reportsTo = new Map<string, string>();
 	const requests: AliasIdentity[][] = [];
 	const console = createServer(async (req, res) => {
 		assert.equal(req.url, TEAM_ALIAS_PATH);
@@ -55,7 +56,7 @@ test("Console aliases are optional sender and roster metadata; only a self searc
 		res.end(JSON.stringify({ aliases: body.agents.flatMap((id) => {
 			const row = aliases.get(id.agent_id);
 			return row?.session === id.session_id ? [{ ...id, alias: row.alias }] : [];
-		}) }));
+		}), reportsTo: body.agents.flatMap(({ agent_id }) => reportsTo.has(agent_id) ? [{ agent_id, reports_to: reportsTo.get(agent_id) }] : []) }));
 	});
 	const closeConsole = () => new Promise<void>((resolve) => console.close(() => resolve()));
 	t.after(async () => {
@@ -92,7 +93,24 @@ test("Console aliases are optional sender and roster metadata; only a self searc
 	const filtered = await call("team_list_agents", { teams: ["one"] }) as typeof roster;
 	assert.equal(filtered.agents.length, 1);
 	assert.equal(filtered.agents[0]?.alias, "Inbox Desk");
-	assert.deepEqual(requests.at(-1)?.map(({ agent_id }) => agent_id), [self]);
+	assert.deepEqual(requests.at(-1)?.map(({ agent_id }) => agent_id), [sender.agent_id, self]);
+
+	type Line = { agent_id: string; name: string; alias?: string };
+	type Row = { agent_id: string; leads?: Line[]; reports_to?: Line };
+	const helper = await store.register({ name: "Helper", duties: "No alias", sessionId: "helper-session", cwd: dir, pid: process.pid, transport: { type: "none" } });
+	const lead = { agent_id: sender.agent_id, name: "MLE1", alias: "Beacon" };
+	const me = { agent_id: self, name: "Recipient", alias: "Inbox Desk" };
+	assert.equal(["leads", "reports_to"].some((key) => Object.hasOwn(filtered.agents[0]!, key)), false, "omitted without a hierarchy");
+	reportsTo.set(self, sender.agent_id).set(helper.agent_id, sender.agent_id);
+	const found = await call("team_search_agents", { pattern: "^MLE1$" }) as { agents: Row[] };
+	assert.deepEqual(found.agents[0]?.leads, [{ agent_id: helper.agent_id, name: "Helper" }, me]);
+	assert.equal(Object.hasOwn(found.agents[0]!, "reports_to"), false);
+	const team = await call("team_list_agents", { teams: ["one"] }) as { agents: Row[] };
+	assert.deepEqual(team.agents.map(({ reports_to }) => reports_to), [lead], "a team filter still names a lead outside the team");
+	const identity = await call("team_get_self", {}) as Row;
+	assert.deepEqual([identity.reports_to, identity.leads], [lead, undefined]);
+	await store.deleteAgent(helper.agent_id, true);
+	assert.deepEqual((await call("team_search_agents", { pattern: "^MLE1$" }) as { agents: Row[] }).agents[0]?.leads, [me], "archived agents drop out");
 
 	const notice = async (id: string) => {
 		for (let attempt = 0; attempt < 150; attempt++) {
@@ -136,4 +154,6 @@ test("Console aliases are optional sender and roster metadata; only a self searc
 	assert.equal(Object.hasOwn(archived.messages[0]!, "from_alias"), false);
 	const withoutConsole = await call("team_list_agents", {}) as typeof roster;
 	assert.equal(Object.hasOwn(withoutConsole.agents[0]!, "alias"), false);
+	assert.equal(Object.hasOwn(withoutConsole.agents[0]!, "reports_to"), false);
+	assert.equal(Object.hasOwn(await call("team_get_self", {}) as object, "reports_to"), false);
 });

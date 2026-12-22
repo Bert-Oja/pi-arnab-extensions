@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { readConsoleAliases } from "pi-agentic-team/src/console-alias.ts";
+import { readConsoleAliases, readConsoleTeam } from "pi-agentic-team/src/console-alias.ts";
 import { TEAM_ALIAS_PATH } from "pi-agentic-team/src/console-alias-protocol.ts";
 import { searchAgents } from "pi-agentic-team/src/search.ts";
 import { TeamStore } from "pi-agentic-team/src/store.ts";
@@ -78,4 +78,31 @@ test("Console alias lookup is local, current, and bound to the registration and 
 	assert.equal((await lookup(target, next)).size, 0, "archived UUID and replacement registration do not inherit aliases");
 	await setAlias("New Registration");
 	assert.deepEqual(await lookup(next), new Map([[next.agent_id, "New Registration"]]));
+});
+
+test("agents read the hierarchy from the current layout, without a hub restart", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "team-hierarchy-registry-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const store = new TeamStore(root);
+	const register = (name: string, sessionId: string) => store.register({ name, sessionId, duties: "Fixture", cwd: root, pid: process.pid, transport: { type: "none" } });
+	const lead = await register("Lead", KEY);
+	const member = await register("Member", KEY2);
+	const fx = await fixture(undefined, undefined, { registry: teamRegistrySource(root) });
+	t.after(() => fx.cleanup());
+	const lines = async () => (await readConsoleTeam(root, [lead, member], undefined, { PI_TEAM_CONSOLE_DIR: fx.dir })).reportsTo;
+	const layout = async (leadId?: string) => {
+		await writeFile(join(fx.dir, "team-layout.json"), JSON.stringify({ groups: [{ id: "ops", label: "Ops", members: [lead.agent_id, member.agent_id], ...(leadId ? { lead: leadId } : {}) }] }));
+		await fx.hub.reloadTeamLayout();
+	};
+	assert.equal((await lines()).size, 0, "no layout");
+	await layout(lead.agent_id);
+	assert.deepEqual(await lines(), new Map([[member.agent_id, lead.agent_id]]));
+	await layout(member.agent_id);
+	assert.deepEqual(await lines(), new Map([[lead.agent_id, member.agent_id]]));
+	await layout();
+	assert.equal((await lines()).size, 0, "a group without a lead has no hierarchy");
+	await layout(lead.agent_id);
+	await store.deleteAgent(lead.agent_id, true);
+	await fx.hub.syncRegistry();
+	assert.equal((await lines()).size, 0, "an archived lead is not reported");
 });

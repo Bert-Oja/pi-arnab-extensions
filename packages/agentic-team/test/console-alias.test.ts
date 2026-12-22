@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 
 import { consoleAgentSocket, consoleDir, TEAM_ALIAS_PATH, TEAM_ALIAS_RESPONSE_BYTES } from "../src/console-alias-protocol.ts";
-import { readConsoleAliases } from "../src/console-alias.ts";
+import { readConsoleAliases, readConsoleTeam } from "../src/console-alias.ts";
 
 const target = { agent_id: "aaaaaaaa-0000-4000-8000-000000000001", session_id: "fixture-session" };
 
@@ -65,4 +65,23 @@ test("bad or stalled responses neither fail lookup nor supply stale or cross-ses
 		const bad = await fixture(t, (_req, res) => res.writeHead(200).end(payload));
 		assert.equal((await readConsoleAliases(bad.dir, [target], undefined, bad.env)).size, 0);
 	}
+});
+
+test("reporting lines are optional and validated against the request", async (t) => {
+	const lead = "bbbbbbbb-0000-4000-8000-000000000002";
+	const read = async (payload: unknown) => {
+		const hub = await fixture(t, (_req, res) => res.end(JSON.stringify(payload)));
+		return readConsoleTeam(hub.dir, [target], undefined, hub.env);
+	};
+	const aliases = [{ ...target, alias: "Desk" }];
+	const older = await read({ aliases });
+	assert.deepEqual([older.aliases.get(target.agent_id), older.reportsTo.size], ["Desk", 0]);
+	assert.deepEqual((await read({ aliases, reportsTo: [{ agent_id: target.agent_id, reports_to: lead }] })).reportsTo, new Map([[target.agent_id, lead]]));
+	for (const reportsTo of [
+		"not a list",
+		[{ agent_id: lead, reports_to: target.agent_id }],
+		[{ agent_id: target.agent_id, reports_to: target.agent_id }],
+		[{ agent_id: target.agent_id, reports_to: "Beacon" }],
+		[null],
+	]) assert.equal((await read({ aliases, reportsTo })).reportsTo.size, 0);
 });
