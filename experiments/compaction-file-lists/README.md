@@ -73,3 +73,4 @@ Trial started 2026-12-22 on Dev Agent 2, after its 43rd compaction.
 | --- | --- | --- | --- |
 | 43 (before) | 13,848 | 7,526 | not checked |
 | 44 | 0 | 8,936 | all correct |
+| 45 | 0 | 9,108 | open tasks and holds correct; current files correct; left out four commits from earlier that day, all finished and pushed |
