@@ -67,4 +67,9 @@ agent that returns to many earlier files before turning this on more widely.
 
 ## Results
 
-None yet.
+Trial started 2026-12-22 on Dev Agent 2, after its 43rd compaction.
+
+| Compaction | List tokens | Written tokens | From memory: changed files, open tasks, holds |
+| --- | --- | --- | --- |
+| 43 (before) | 13,848 | 7,526 | not checked |
+| 44 | 0 | 8,936 | all correct |

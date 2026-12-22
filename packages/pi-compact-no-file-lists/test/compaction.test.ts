@@ -6,6 +6,7 @@ import test, { after } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import extension, { dropFileLists } from "../src/index.ts";
+import { carriesOldPaths } from "../src/probe.ts";
 
 // These run Pi's own sessions and compaction, with a stand-in for the model, so a Pi change that breaks the extension
 // fails here. PI_DIR=<path to a pi-coding-agent package> tests another Pi version than the one this repository installs.
@@ -20,11 +21,17 @@ const TEXT = "Finished the parser. The `<read-files>` and `<modified-files>` tag
 const OLD = `${TEXT}\n\n<read-files>\nold-read.ts\n</read-files>\n\n<modified-files>\nold-edit.ts\n</modified-files>`;
 
 /** A session that has compacted before and has used files since; compacts it again and returns what happened. */
-async function compactAgain(opts: { extension: boolean; midTurn: boolean; automatic?: boolean }) {
+async function compactAgain(opts: { extension: boolean; midTurn: boolean; automatic?: boolean; team?: "agent" | "unregistered" | "absent" }) {
+	/** Answers like agentic-team. "absent" is a Pi without it. */
+	const team = (api: any) => {
+		if (opts.team === "absent") return;
+		const self = opts.team === "unregistered" ? null : { status: "active" };
+		api.events.on("pi-agentic-team:resolve:v1", (request: any) => request.respond(Promise.resolve({ self, agents: [] })));
+	};
 	const settingsManager = pi.SettingsManager.inMemory({ compaction: { enabled: true, reserveTokens: 1000, keepRecentTokens: opts.midTurn ? 40 : 60 } });
 	const resourceLoader = new pi.DefaultResourceLoader({
 		cwd: dir, agentDir: dir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-		extensionFactories: opts.extension ? [extension as never] : [],
+		extensionFactories: opts.extension ? [((api: never) => extension(api, pi)) as never, team as never] : [],
 	});
 	await resourceLoader.reload();
 	const sessionManager = pi.SessionManager.inMemory(dir);
@@ -48,7 +55,7 @@ async function compactAgain(opts: { extension: boolean; midTurn: boolean; automa
 	const { session } = await pi.createAgentSession({ cwd: dir, agentDir: dir, model: model as never, settingsManager, resourceLoader, sessionManager });
 	let sent = "";
 	session.agent.streamFunction = ((_model: unknown, context: unknown) => {
-		sent += JSON.stringify(context);
+		sent += JSON.stringify(context, (key, value) => (key === "timestamp" ? undefined : value));
 		return { result: async () => ({ role: "assistant", content: [{ type: "text", text: "New summary." }], stopReason: "stop" }) };
 	}) as never;
 	try {
@@ -93,13 +100,61 @@ test("a first compaction, and a summary with several sets of lists", () => {
 	assert.equal(twice.previousSummary, `${TEXT}\n\n---\n\nLater work.`);
 });
 
-test("an unfamiliar Pi version is left alone, with a warning", () => {
-	const odd = { fileOps: { read: ["a"] }, previousSummary: OLD } as any;
-	let handler: ((event: unknown, ctx: unknown) => void) | undefined;
-	extension({ on: (_name: string, fn: never) => void (handler = fn) } as never);
+for (const team of ["unregistered", "absent"] as const) {
+	test(`Pi's behaviour is unchanged when the session is not a team agent (${team})`, async () => {
+		const { timestamp: _t1, id: _i1, parentId: _p1, firstKeptEntryId: _f1, ...plain } = (await compactAgain({ extension: false, midTurn: true })) as any;
+		const { timestamp: _t2, id: _i2, parentId: _p2, firstKeptEntryId: _f2, ...loaded } = (await compactAgain({ extension: true, midTurn: true, team })) as any;
+		assert.deepEqual(loaded, plain);
+	});
+}
+
+test("this Pi still carries every old path forward", async () => {
+	assert.equal(await carriesOldPaths(pi), true, "Pi changed its file lists. Read ADR 0002: the extension may no longer be needed.");
+});
+
+/** Pi with its next compaction summary rewritten, as if a new version handled the lists differently. */
+const changedPi = (rewrite: (summary: string) => string) => ({
+	...pi,
+	createAgentSession: async (options: any) => {
+		const created = await pi.createAgentSession(options);
+		const compact = created.session.compact.bind(created.session);
+		created.session.compact = async () => {
+			const result = await compact();
+			return { ...result, summary: rewrite(result.summary) };
+		};
+		return created;
+	},
+}) as typeof pi;
+
+test("the check notices a cap on the lists, and lists that are gone", async () => {
+	assert.equal(await carriesOldPaths(changedPi((summary) => summary.split("\n").slice(0, 500).join("\n"))), false);
+	assert.equal(await carriesOldPaths(changedPi(() => "Summary.")), false);
+});
+
+/** Runs the handler for a team agent, twice, and returns the warnings. */
+async function handle(sdk: typeof pi, preparation: unknown, answer: () => Promise<unknown> = async () => ({ self: { status: "active" } })) {
+	let handler: ((event: unknown, ctx: unknown) => Promise<void>) | undefined;
+	extension({ on: (_name: string, fn: never) => void (handler = fn), events: { emit: (_name: string, request: any) => request.respond(answer()) } } as never, sdk);
 	const notices: string[] = [];
-	handler!({ preparation: odd }, { ui: { notify: (message: string) => notices.push(message) } });
-	assert.deepEqual(odd, { fileOps: { read: ["a"] }, previousSummary: OLD });
-	assert.equal(notices.length, 1);
-	assert.match(notices[0]!, /keeps its file lists/);
+	const ctx = { ui: { notify: (message: string) => notices.push(message) }, sessionManager: { getSessionId: () => "s" } };
+	await handler!({ preparation }, ctx);
+	await handler!({ preparation }, ctx);
+	return notices;
+}
+
+test("Pi is left alone, with one warning, when it has changed or something fails", async () => {
+	const usual = () => ({ fileOps: { read: new Set(["a"]), written: new Set(), edited: new Set() }, previousSummary: OLD });
+	const cases: [RegExp, typeof pi, any, (() => Promise<unknown>)?][] = [
+		[/may not be needed/, changedPi(() => "Summary."), usual()],
+		[/does not work with this Pi version/, pi, { fileOps: { read: ["a"] }, previousSummary: OLD }],
+		[/no such API/, { ...pi, createAgentSession: async () => { throw new Error("no such API"); } } as never, usual()],
+		[/registry unreadable/, pi, usual(), async () => { throw new Error("registry unreadable"); }],
+	];
+	for (const [message, sdk, preparation, answer] of cases) {
+		const before = structuredClone(preparation);
+		const notices = await handle(sdk, preparation, answer);
+		assert.deepEqual(preparation, before);
+		assert.equal(notices.length, 1);
+		assert.match(notices[0]!, message);
+	}
 });

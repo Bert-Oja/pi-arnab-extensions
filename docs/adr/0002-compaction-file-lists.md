@@ -69,6 +69,11 @@ full path does not.
 
 ## Why Pi adds the lists
 
+**Neither Arnab nor Dev Agent 2 could find a reason for carrying every old path
+forward forever.** As of 2026-12-22 we had checked Pi's compaction docs, the
+commits that added the lists, and the related issues and pull requests. There may
+be a reason that was not written down.
+
 The [commit that added them](https://github.com/earendil-works/pi/commit/09d6131be)
 gives no reason. Its likely origin is
 [PR 314](https://github.com/earendil-works/pi/pull/314), whose author said it was
@@ -84,7 +89,8 @@ the agent changed.** That is the main risk of removing them.
 The growth is a known problem.
 [Issue 11297](https://github.com/earendil-works/pi/issues/11297) reports about
 50,000 tokens of paths after 95 compactions. It is open, with no maintainer
-decision as of this date. The reporter of an
+decision as of this date. If Pi changes this, that issue is the likely place to
+see it. The reporter of an
 [earlier issue](https://github.com/earendil-works/pi/issues/9945) closed it,
 calling the full lists intended and choosing to rotate long sessions instead.
 Neither thread shows that old paths help an agent.
@@ -144,12 +150,42 @@ The extension handles Pi's `session_before_compact` event. It:
 
 Pi then writes the summary as usual, with the same model and prompt.
 
+It acts only for a registered team agent, which it checks at each compaction by
+asking the Agentic Team extension. These are the sessions that run for weeks.
+Everyone else, including someone who installs our extensions but does not
+register a team agent, keeps Pi's default.
+
 Pi documents the event but not that handlers may change `preparation`. It works
 because Pi passes the same object on to its summarizer. The extension's tests run
 Pi's own compaction, manual and automatic, between turns and in the middle of one,
 with a stand-in for the model. They can be run against a new Pi version before
 updating. If an update does break this, Pi's lists come back; no conversation is
 lost.
+
+### If Pi fixes this
+
+Pi's fix should win. We do not check version numbers, because we cannot know which
+version will have it. Instead the extension tests what the running Pi does:
+
+```mermaid
+flowchart TD
+    A["Compaction starts"] --> T{"Registered<br/>team agent?"}
+    T -->|no| D["Pi's own behaviour"]
+    T -->|yes| Q{"Does Pi still carry<br/>every old path forward?<br/>checked once per load"}
+    Q -->|yes| B["Leave the lists out"]
+    Q -->|"no, or the check fails"| W["Pi's own behaviour<br/>+ one warning"]
+    W --> R["We review this ADR and<br/>remove the extension"]
+```
+
+The check compacts a made-up session whose last summary lists 2,000 old paths,
+in memory and with a stand-in for the model. If any path is missing afterwards,
+Pi has changed: a cap, an age limit, dropping files that no longer exist, or no
+lists at all. It uses Pi's default settings, so it does not notice a fix that a
+user has to turn on. A new Pi version is loaded only when an agent restarts, and
+the check then runs again.
+
+When it warns, compare Pi's new behaviour with options A to C. If it is good
+enough, remove the extension and mark this ADR superseded.
 
 ## Consequences
 

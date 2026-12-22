@@ -1,4 +1,7 @@
 import type { ExtensionAPI, SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
+import * as runningPi from "@earendil-works/pi-coding-agent";
+
+import { carriesOldPaths } from "./probe.ts";
 
 /** The blocks Pi appends to a summary. Their tags are on their own lines; a mention inside the text is not a block. */
 const LISTS = /\n*^<(read-files|modified-files)>\n[\s\S]*?\n<\/\1>$/gm;
@@ -17,8 +20,32 @@ export function dropFileLists(preparation: SessionBeforeCompactEvent["preparatio
 	return true;
 }
 
-export default function piCompactNoFileLists(pi: ExtensionAPI): void {
-	pi.on("session_before_compact", (event, ctx) => {
-		if (!dropFileLists(event.preparation)) ctx.ui.notify("pi-compact-no-file-lists does not work with this Pi version; the summary keeps its file lists.", "warning");
+/** Asks agentic-team whether this session is a registered agent. Without that extension nobody answers, so it is not. */
+async function isTeamAgent(pi: ExtensionAPI, sessionId: string): Promise<boolean> {
+	let answer: Promise<{ self: { status: string } | null }> | undefined;
+	pi.events.emit("pi-agentic-team:resolve:v1", { sessionId, agentIds: [], respond: (result: typeof answer) => { answer = result; } });
+	return (await answer)?.self?.status === "active";
+}
+
+export default function piCompactNoFileLists(pi: ExtensionAPI, sdk: typeof runningPi = runningPi): void {
+	let probe: Promise<boolean> | undefined;
+	let warned = false;
+
+	pi.on("session_before_compact", async (event, ctx) => {
+		// Whatever goes wrong, compaction continues with Pi's own behaviour.
+		const keepPiDefault = (reason: string) => {
+			if (!warned) ctx.ui.notify(`pi-compact-no-file-lists did nothing: ${reason}`, "warning");
+			warned = true;
+		};
+		try {
+			if (!(await isTeamAgent(pi, ctx.sessionManager.getSessionId()))) return;
+			if (!(await (probe ??= carriesOldPaths(sdk)))) {
+				keepPiDefault("this Pi version no longer carries every old file path forward, so the extension may not be needed.");
+			} else if (!dropFileLists(event.preparation)) {
+				keepPiDefault("it does not work with this Pi version.");
+			}
+		} catch (error) {
+			keepPiDefault(error instanceof Error ? error.message : String(error));
+		}
 	});
 }
