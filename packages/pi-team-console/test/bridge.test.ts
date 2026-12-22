@@ -726,13 +726,15 @@ test("review, highlight and user-list tools post cards, explain mistakes, and th
 			// The card is the message: what to put in it, and what the reply may be.
 			assert.match(description, /The card IS your message/);
 			assert.match(description, /everything you want them to read in `details`/);
-			assert.match(description, /at most one short line/);
-			assert.match(description, /Do not restate, summarize or continue the card's content in a following message/);
+			assert.match(description, /counts as your reply/);
+			assert.match(description, /Do not announce, point to or recap it afterwards/);
+			assert.match(description, /Continue any remaining work normally\. If there is nothing else the person needs to know, end without additional text\./);
+			assert.doesNotMatch(description, /short line|what you will do next/, "no invitation to a closing line");
 			assert.match(description, /do not explain how tagging works/);
 			// Both tools carry the same two prompt rules (Pi lists identical rules once).
 			const [tagging, repeating] = fake.tools.get(name).promptGuidelines as string[];
 			assert.match(tagging ?? "", /^Use web_highlight, or web_request_review .* tag, ping or notify them/);
-			assert.match(repeating ?? "", /never restate or summarize the card/);
+			assert.match(repeating ?? "", /do not announce, point to or recap it afterwards\. Continue any remaining work; otherwise end without text\./);
 		}
 		assert.deepEqual(fake.tools.get("web_highlight").promptGuidelines, fake.tools.get("web_request_review").promptGuidelines);
 
@@ -744,14 +746,14 @@ test("review, highlight and user-list tools post cards, explain mistakes, and th
 		const review = await fake.tools.get("web_request_review").execute("1", { title: "Ship it?", details: "All green.", to: ["arnab"] }, undefined, undefined, ctx);
 		assert.equal(review.details.ok, true);
 		assert.match(review.content[0].text, /\[Re: Ship it\?\]/);
-		assert.match(review.content[0].text, /card is your message .* do not restate or summarize it, and end with at most one short line/);
+		assert.match(review.content[0].text, /^Posted\. No acknowledgment or recap needed\. Continue any remaining work; otherwise end without text\./);
 		const card = await browser.waitFor(messageWith("[Review Needed] Ship it?\nAll green."));
 		assert.equal(card.message.role, "assistant");
 		await browser.waitFor((m): m is Extract<HubToBrowser, { type: "agents" }> => agentsMsg(m) && agentOf(m)?.flags === 1);
 
 		const highlight = await fake.tools.get("web_highlight").execute("2", { title: "Best run", to: ["all"] }, undefined, undefined, ctx);
 		assert.equal(highlight.details.ok, true);
-		assert.match(highlight.content[0].text, /card is your message .* do not restate or summarize it, and end with at most one short line/);
+		assert.equal(highlight.content[0].text, "Posted. No acknowledgment or recap needed. Continue any remaining work; otherwise end without text.");
 		await browser.waitFor((m): m is Extract<HubToBrowser, { type: "agents" }> => agentsMsg(m) && agentOf(m)?.highlights === 1);
 
 		const bad = await fake.tools.get("web_request_review").execute("3", { title: "x", to: ["nobody"] }, undefined, undefined, ctx);

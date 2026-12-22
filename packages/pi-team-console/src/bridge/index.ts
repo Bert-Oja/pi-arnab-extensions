@@ -77,14 +77,16 @@ const WEB_COMMANDS = createControlCommands({
 /**
  * Agents kept writing the card's content again as an ordinary reply right after the call (in a
  * measured session, 7 of 9 cards were followed by a text sharing 40 to 70 percent of the card's
- * words), so the rule says what the card is, what to put in it and what the reply may be.
+ * words), so the rule says what the card is and what to put in it. An earlier "at most one short
+ * line" allowance read as an invitation to a closing line ("I've sent a review card"), so there is
+ * none: the agent carries on with any other work, or ends without more text.
  */
 const CARD_IS_THE_MESSAGE =
-	"The card IS your message: the person reads its title and details right in the chat. Put everything you want them to read in `details`, " +
-	"and after this call write at most one short line (for example what you will do next), or nothing. " +
-	"Do not restate, summarize or continue the card's content in a following message, even in other words, and do not explain how tagging works to them.";
+	"The card IS your message: the person reads its title and details right in the chat, and it counts as your reply. Put everything you want them to read in `details`. " +
+	"Do not announce, point to or recap it afterwards, even in other words, and do not explain how tagging works to them. " +
+	"Continue any remaining work normally. If there is nothing else the person needs to know, end without additional text.";
 const CARD_GUIDELINE =
-	"web_highlight and web_request_review post a card that is itself a chat message. Put the full content in the card; afterwards write at most one short line, and never restate or summarize the card.";
+	"web_highlight and web_request_review post a card that is itself a chat message and counts as your reply. Put the full content in the card; do not announce, point to or recap it afterwards. Continue any remaining work; otherwise end without text.";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyCtx = any;
@@ -987,8 +989,8 @@ export default function piTeamConsole(pi: ExtensionAPI): void {
 					if (reply.type !== "flagResult") return fail("Unexpected answer from the web UI hub.");
 					if (!reply.ok) return fail(reply.error ?? "The web UI rejected the request.");
 					const text = review
-						? "Review requested. The card is your message and the person already reads it in the chat: do not restate or summarize it, and end with at most one short line. The answer will arrive as a message that starts with [Re: " + params.title.trim() + "]."
-						: "Highlighted. The card is your message and the person already reads it in the chat: do not restate or summarize it, and end with at most one short line.";
+						? "Posted. No acknowledgment or recap needed. Continue any remaining work; otherwise end without text. The answer will arrive as a message that starts with [Re: " + params.title.trim() + "]."
+						: "Posted. No acknowledgment or recap needed. Continue any remaining work; otherwise end without text.";
 					return { content: [{ type: "text" as const, text }], details: { ok: true } };
 				} catch (error) {
 					return fail(error instanceof Error ? error.message : String(error));
