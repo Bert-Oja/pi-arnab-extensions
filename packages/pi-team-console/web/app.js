@@ -12,6 +12,7 @@ import { initPush, syncPush, pushOffForSignOut, renderPushPrefs } from "./push.j
 import { fmtCount, hasContext, limitTick } from "./context-format.js";
 import { createModelPicker } from "./model-picker.js";
 import { initStats, renderStatsBar } from "./stats.js";
+import { initSyntheticUsage, renderSyntheticUsage } from "./synthetic-usage.js";
 import { initRunning, renderRunlist, KINDS, countText, titleFor, waitingText, inputWaitText, itemsOf } from "./running.js";
 import { subagentCountText } from "./subagent-models.js";
 import { createSessionControls } from "./session-controls.js";
@@ -242,6 +243,10 @@ function handle(m) {
 		case "stats":
 			store.stats = m.sources ?? [];
 			renderStatsBar();
+			break;
+		case "syntheticUsage":
+			store.syntheticUsage = m.usage;
+			renderSyntheticUsage();
 			break;
 		case "agents": {
 			const before = agentLabel(selectedAgent());
@@ -523,6 +528,7 @@ function wire() {
 	initReading();
 	initRunning(renderStatus);
 	initStats();
+	initSyntheticUsage();
 	initPush((key) => requestAgent(key));
 	// Send the detach on the old chat attachment before selectAgent opens the next chat.
 	on("beforeSelect", () => terminal.hide());
@@ -578,6 +584,7 @@ function wire() {
 		renderSidebar();
 		renderStatus();
 		renderBoard();
+		renderSyntheticUsage();
 	}, 30000);
 }
 

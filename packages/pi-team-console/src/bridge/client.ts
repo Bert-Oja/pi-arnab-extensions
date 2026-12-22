@@ -24,6 +24,8 @@ export interface BridgeClientOptions {
 	onModelRequest?: (request: ModelRequest) => void;
 	onSessionClose?: (requestId: string, expiresAt: number, current: () => boolean) => void;
 	onReloadAgent?: (request: ReloadAgent, current: () => boolean) => void;
+	/** The hub asked for fresh Synthetic quota numbers. */
+	onQuotasRequest?: () => void;
 	onConnectionChange?: (connected: boolean) => void;
 	onHubError?: (message: string) => void;
 	reconnectBaseMs?: number;
@@ -84,7 +86,7 @@ export class BridgeClient {
 			this.ws.send(JSON.stringify(message));
 			return;
 		}
-		if (message.type === "status" || message.type === "hello" || message.type === "modelCatalogResult" || message.type === "modelApplyResult" || message.type === "sessionCloseResult" || message.type === "reloadAgentResult") return;
+		if (message.type === "status" || message.type === "hello" || message.type === "modelCatalogResult" || message.type === "modelApplyResult" || message.type === "sessionCloseResult" || message.type === "reloadAgentResult" || message.type === "syntheticQuotas") return;
 		this.outbox.push(message);
 		if (this.outbox.length > MAX_OUTBOX) this.outbox.shift();
 	}
@@ -168,6 +170,8 @@ export class BridgeClient {
 				this.options.onSessionClose?.(message.requestId, message.expiresAt, () => this.ws === ws && this.ready && ws.readyState === WebSocket.OPEN);
 			} else if (message.type === "reloadAgent") {
 				this.options.onReloadAgent?.(message, () => this.ws === ws && this.ready && ws.readyState === WebSocket.OPEN);
+			} else if (message.type === "requestSyntheticQuotas") {
+				this.options.onQuotasRequest?.();
 			} else if (message.type === "flagResult" || message.type === "usersResult") {
 				const entry = this.pending.get(message.requestId);
 				if (entry) {

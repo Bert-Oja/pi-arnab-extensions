@@ -205,6 +205,25 @@ Team tags, access rules, pins, and mutes are not changed by the editor.
   Cleared items (a flag marked Reviewed, a removed highlight or bookmark) stay
   on the Cleared tab for 24 hours and are then deleted; open items never expire.
 
+### Synthetic usage
+
+At the bottom of the Board column, a widget shows the Synthetic plan and today's
+token use. It stays hidden until there is quota or transcript data to show.
+
+- **Plan**: the share of the weekly plan credit used, what is left, and when the
+  next regeneration lands (hover the line for the exact time). The reading comes
+  from Synthetic's `/v2/quotas` endpoint, relayed by a connected agent running
+  `@aliou/pi-synthetic`; the hub never stores the API key. **↻** asks for fresh
+  numbers, otherwise they are refreshed at most every five minutes.
+- **Today**: requests, uncached input, cached input and output tokens per model,
+  for the hub's local day. Totals are summed from the Synthetic assistant
+  messages in Pi's session transcripts under `$PI_CODING_AGENT_DIR/sessions`
+  (or `~/.pi/agent/sessions`). **Uncached** is input not served from cache
+  (cache writes included); **Cached** is cache reads; **Out** is output tokens
+  as Pi records them. Hover a model or number for the full id and exact count.
+
+On a phone the widget sits at the bottom of the Board tab.
+
 ## Browse all tasks
 
 The **Tasks** pages show every [Worklist](../../pi-worklist/README.md) task, open or closed, whichever agent owns it. They are separate from the agent you have selected. Switch to them with the view menu in the header, next to the Console's name: **Agents ▾** opens a menu of **Agents** and **Tasks**, and the label names the view you are on. The Tasks pages open where you left them: the view (List or Chart), the status you had chosen and the chart's period are remembered in this browser. The first time, you get the open tasks. Search text, the agent filter and the task you were reading are not remembered, so a return visit never starts on a narrowed list. An address you type or bookmark is taken as written, so `#/tasks` is still the whole list.

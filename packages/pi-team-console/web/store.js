@@ -7,6 +7,8 @@ export const store = {
 	agents: [],
 	/** Server stats sources from the hub; empty when none are configured. */
 	stats: [],
+	/** Synthetic plan quota and today's per-model token totals; null until the hub has data. */
+	syntheticUsage: null,
 	teams: [],
 	/** Optional projected sidebar groups. Undefined keeps the legacy flat layout. */
 	teamLayout: undefined,
